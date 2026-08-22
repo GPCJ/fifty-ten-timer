@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { TICK_MS } from '../constants.js'
 import {
+  canStart,
   createInitialState,
-  draftToMs,
+  isActive,
   timerReducer,
 } from '../lib/timerMachine.js'
 import {
@@ -23,7 +24,10 @@ export function useCustomTimer({ onFinish } = {}) {
   onFinishRef.current = onFinish
 
   const dispatch = useCallback((action) => {
-    setState((current) => timerReducer(current, action, Date.now()))
+    // 이벤트 시점의 시각을 고정해서 넘긴다 — updater 안에서 읽으면
+    // 리렌더 타이밍에 따라 값이 달라지고 updater가 순수하지 않게 된다.
+    const now = Date.now()
+    setState((current) => timerReducer(current, action, now))
   }, [])
 
   // running일 때만 틱을 돌린다.
@@ -33,8 +37,10 @@ export function useCustomTimer({ onFinish } = {}) {
     return () => clearInterval(id)
   }, [state.status, dispatch])
 
-  // 종료 신호 소비. StrictMode에서 이펙트가 두 번 실행돼도
-  // ref 가드 덕분에 콜백은 한 번만 불린다.
+  // 종료 신호 소비. justFinished가 true인 동안 message가 바뀌면
+  // (종료로 status가 idle이 되어 SET_MESSAGE가 다시 허용되므로,
+  // 큐에 쌓인 CONSUME_FINISH가 반영되기 전에 사용자가 문구를 바꿀 수 있다)
+  // 이 이펙트가 다시 실행된다. ref 가드가 없으면 그때 onFinish가 또 불린다.
   const finishHandled = useRef(false)
   useEffect(() => {
     if (!state.justFinished) {
@@ -43,8 +49,13 @@ export function useCustomTimer({ onFinish } = {}) {
     }
     if (finishHandled.current) return
     finishHandled.current = true
-    onFinishRef.current?.(state.message)
-    dispatch({ type: 'CONSUME_FINISH' })
+    try {
+      onFinishRef.current?.(state.message)
+    } finally {
+      // 콜백이 던져도 플래그는 반드시 내린다.
+      // 안 내리면 이후 모든 알람이 조용히 죽는다.
+      dispatch({ type: 'CONSUME_FINISH' })
+    }
   }, [state.justFinished, state.message, dispatch])
 
   // 설정값 저장. 마운트 직후 복원값을 그대로 다시 쓰지만 무해하다.
@@ -61,8 +72,8 @@ export function useCustomTimer({ onFinish } = {}) {
     draft: state.draft,
     remainingMs: state.remainingMs,
     message: state.message,
-    canStart: draftToMs(state.draft) > 0,
-    isActive: state.status === 'running' || state.status === 'paused',
+    canStart: canStart(state),
+    isActive: isActive(state),
     setUnit: useCallback(
       (unit, value) => dispatch({ type: 'SET_UNIT', unit, value }),
       [dispatch],

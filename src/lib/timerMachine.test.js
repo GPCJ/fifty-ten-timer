@@ -4,6 +4,8 @@ import {
   draftToMs,
   timerReducer,
   MAX_UNIT,
+  canStart,
+  isActive,
 } from './timerMachine.js'
 
 const T0 = 1_700_000_000_000 // 임의의 고정 시각
@@ -316,5 +318,47 @@ describe('알 수 없는 액션', () => {
   it('state를 그대로 돌려준다', () => {
     const state = createInitialState()
     expect(timerReducer(state, { type: 'NOPE' }, T0)).toBe(state)
+  })
+})
+
+describe('canStart', () => {
+  it('draft 합계가 0이면 false', () => {
+    expect(canStart(withDraft(0, 0, 0))).toBe(false)
+  })
+
+  it('draft가 비유한값이면 false', () => {
+    expect(canStart(withDraft(NaN, 0, 0))).toBe(false)
+  })
+
+  it('running이면 false', () => {
+    const running = timerReducer(withDraft(0, 1, 0), { type: 'START' }, T0)
+    expect(canStart(running)).toBe(false)
+  })
+
+  it('paused면 false', () => {
+    const running = timerReducer(withDraft(0, 1, 0), { type: 'START' }, T0)
+    const paused = timerReducer(running, { type: 'PAUSE' }, T0 + 1000)
+    expect(canStart(paused)).toBe(false)
+  })
+
+  it('idle이고 draft 합계가 양수면 true', () => {
+    expect(canStart(withDraft(0, 1, 0))).toBe(true)
+  })
+})
+
+describe('isActive', () => {
+  it('running이면 true', () => {
+    const running = timerReducer(withDraft(0, 1, 0), { type: 'START' }, T0)
+    expect(isActive(running)).toBe(true)
+  })
+
+  it('paused면 true', () => {
+    const running = timerReducer(withDraft(0, 1, 0), { type: 'START' }, T0)
+    const paused = timerReducer(running, { type: 'PAUSE' }, T0 + 1000)
+    expect(isActive(paused)).toBe(true)
+  })
+
+  it('idle이면 false', () => {
+    expect(isActive(withDraft(0, 0, 0))).toBe(false)
   })
 })

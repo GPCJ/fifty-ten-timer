@@ -27,16 +27,28 @@ export function draftToMs(draft) {
   return ((draft.h * 60 + draft.m) * 60 + draft.s) * 1000
 }
 
+// 파생 상태. 리듀서와 같은 판단 기준을 쓰도록 여기 둔다 —
+// 뷰가 따로 계산하면 START 가드와 어긋날 수 있다.
+export function canStart(state) {
+  return state.status === 'idle' && draftToMs(state.draft) > 0
+}
+
+export function isActive(state) {
+  return state.status === 'running' || state.status === 'paused'
+}
+
 // 순수 함수. 부작용 없음. 현재 시각은 반드시 인자로 받는다.
 // 변화가 없는 경우 같은 state 참조를 그대로 돌려줘서 불필요한 리렌더를 막는다.
 export function timerReducer(state, action, now) {
   switch (action.type) {
     case 'START': {
-      if (state.status !== 'idle') return state
-      const totalMs = draftToMs(state.draft)
-      // NaN도 걸러야 한다 — (totalMs <= 0)은 NaN에 false를 주지만 !(totalMs > 0)은 true다.
-      if (!(totalMs > 0)) return state
-      return { ...state, status: 'running', endAt: now + totalMs, remainingMs: totalMs }
+      if (!canStart(state)) return state
+      return {
+        ...state,
+        status: 'running',
+        endAt: now + draftToMs(state.draft),
+        remainingMs: draftToMs(state.draft),
+      }
     }
 
     case 'PAUSE': {
