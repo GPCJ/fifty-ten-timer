@@ -161,6 +161,8 @@ const timer = useCustomTimer({ onFinish })
 - 각 숫자는 `<input>`으로 **직접 타이핑 가능**. 숫자 외 문자는 필터링, blur 시
   범위로 clamp하고 2자리 0패딩으로 정규화한다.
 - `▲`/`▼` 클릭은 ±1이며 경계에서 순환한다 (시 `23→0`, 분·초 `59→0`, `0→59`).
+  순환은 `wrapUnit`, 직접 입력값 자르기는 `clampUnit`으로 서로 다른 함수를 쓴다 —
+  타이핑한 `99`가 `39`로 둔갑하면 안 되기 때문이다.
   길게 누르기 반복은 넣지 않는다 — 직접 입력이 있으므로 불필요하다.
 - 범위: 시 0–23, 분 0–59, 초 0–59.
 - 아래에 알림 문구 입력칸 (1줄, placeholder `알림 문구 (비우면 "타이머 종료")`,
@@ -220,7 +222,7 @@ const timer = useCustomTimer({ onFinish })
 내는 시스템 알림음으로 충분하다. ⚙ 알람 소리 설정은 50-10 사이클에만 적용된다.
 
 예외 — 권한이 `denied`이거나 `Notification` 미지원이면 OS 알림도, 소리도 없어
-아무 신호가 남지 않는다. 이 경우에만 기존 `playBeep`으로 폴백한다. 정상 상태
+아무 신호가 남지 않는다. 이 경우에만 `lib/beep.js`의 `playBeep()`으로 폴백한다. 정상 상태
 (`granted`)에서는 앱이 소리를 내지 않는다.
 
 주의: 윈도우 설정에서 알림음을 껐거나 집중 지원(방해 금지)이 켜져 있으면 소리가
@@ -284,7 +286,8 @@ src/
     audioContext.js          신규
     timerMachine.js          신규: 순수 리듀서
     timerStorage.js          신규: localStorage 읽기·쓰기 + 값 검증
-    time.js                  추가: formatHMS(ms), clampUnit(value, max)
+    beep.js                  신규: 기본 비프음 (useAlarmSound에서 이동)
+    time.js                  추가: formatHMS(ms), clampUnit(직접 입력), wrapUnit(▲▼)
   constants.js               추가: 다크 팔레트, 기본 알림 문구, TICK_MS
 ```
 
@@ -322,7 +325,8 @@ src/
 
 `src/lib/time.test.js`
 - `formatHMS`: 0 / 999ms / 정확히 1초 / 59초 / 1분 / 1시간 이상 / 음수 → `00:00`
-- `clampUnit`: 순환 (`59+1→0`, `0-1→59`, `23+1→0`), 범위 밖 입력 clamp
+- `clampUnit` (직접 입력): 범위 밖 값을 0..max로 자름, 숫자 아니면 0
+- `wrapUnit` (▲▼): 순환 (`59+1→0`, `0-1→59`, `23+1→0`)
 
 `src/lib/timerMachine.test.js`
 - `START`: `endAt === now + 총 ms`, 합계 0이면 무시
