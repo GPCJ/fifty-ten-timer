@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { MAX_UNIT } from '../lib/timerMachine.js'
 
 const ARROW_CLASS =
@@ -10,10 +10,25 @@ const INPUT_CLASS =
 const UNIT_LABEL = { h: '시', m: '분', s: '초' }
 
 function UnitInput({ unit, value, onStep, onSet }) {
-  // 타이핑 중에는 버퍼를 보여준다. 포커스가 없으면 null이고 확정값을 보여준다.
+  // 타이핑 중 문자열을 그대로 보여주기 위한 버퍼. 값 자체는 즉시 반영한다 —
+  // blur까지 미루면 아직 반영 안 된 값 때문에 시작 버튼이 비활성인 채로 남는다.
   const [buffer, setBuffer] = useState(null)
+  // IME 조합 중에는 반영하지 않는다. 한글 입력 상태에서 조합 중간값이 숫자로 걸러지면
+  // 0이 들어가 버린다.
+  const composing = useRef(false)
   const shown = buffer ?? String(value).padStart(2, '0')
   const label = UNIT_LABEL[unit]
+
+  function commit(text) {
+    setBuffer(text)
+    if (!composing.current) onSet(unit, text === '' ? 0 : Number(text))
+  }
+
+  function step(delta) {
+    // 버퍼가 남아 있으면 ▲▼로 바뀐 값이 화면에 안 보인다. 버퍼를 비워 실제 값을 보여준다.
+    setBuffer(null)
+    onStep(unit, delta)
+  }
 
   return (
     <div className="flex flex-col items-center gap-2">
@@ -21,7 +36,7 @@ function UnitInput({ unit, value, onStep, onSet }) {
         type="button"
         className={ARROW_CLASS}
         aria-label={`${label} 증가`}
-        onClick={() => onStep(unit, 1)}
+        onClick={() => step(1)}
       >
         ▲
       </button>
@@ -30,19 +45,32 @@ function UnitInput({ unit, value, onStep, onSet }) {
         className={INPUT_CLASS}
         type="text"
         inputMode="numeric"
+        role="spinbutton"
         aria-label={label}
+        aria-valuenow={value}
+        aria-valuemin={0}
+        aria-valuemax={MAX_UNIT[unit]}
         value={shown}
-        onFocus={(e) => {
-          setBuffer(String(value))
-          e.target.select()
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => commit(e.target.value.replace(/\D/g, '').slice(0, 2))}
+        onCompositionStart={() => {
+          composing.current = true
         }}
-        onChange={(e) => setBuffer(e.target.value.replace(/\D/g, '').slice(0, 2))}
-        onBlur={() => {
-          onSet(unit, buffer === '' || buffer === null ? 0 : Number(buffer))
-          setBuffer(null)
+        onCompositionEnd={(e) => {
+          composing.current = false
+          commit(e.target.value.replace(/\D/g, '').slice(0, 2))
         }}
+        onBlur={() => setBuffer(null)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') e.currentTarget.blur()
+          if (e.key === 'ArrowUp') {
+            e.preventDefault()
+            step(1)
+          }
+          if (e.key === 'ArrowDown') {
+            e.preventDefault()
+            step(-1)
+          }
         }}
       />
 
@@ -50,7 +78,7 @@ function UnitInput({ unit, value, onStep, onSet }) {
         type="button"
         className={ARROW_CLASS}
         aria-label={`${label} 감소`}
-        onClick={() => onStep(unit, -1)}
+        onClick={() => step(-1)}
       >
         ▼
       </button>

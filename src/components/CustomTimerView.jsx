@@ -8,19 +8,28 @@ const PRIMARY_BUTTON =
 const GHOST_BUTTON =
   'h-12 w-32 cursor-pointer rounded-full border border-[#2f343d] bg-transparent text-[1.05rem] text-[#9aa1ac] transition-colors hover:border-[#4a515c] hover:text-[#e8eaed]'
 
+const MESSAGE_INPUT =
+  'h-12 w-full rounded-xl border border-[#2f343d] bg-[#1e2127] pr-10 pl-4 text-[0.95rem] text-[#e8eaed] outline-none placeholder:text-[#7b828d] focus:border-[#4a515c]'
+
+const CLEAR_BUTTON =
+  'absolute top-1/2 right-3 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-[1.1rem] leading-none text-[#9aa1ac] hover:text-[#e8eaed]'
+
 export default function CustomTimerView({ timer, permission, onStart }) {
   const isIdle = timer.status === 'idle'
 
   return (
-    // 높이 고정: idle ↔ running 전환에서 숫자 위치가 움직이지 않게 한다.
-    <div className="flex h-[22rem] w-[22rem] flex-col items-center justify-center gap-6">
+    // 최소 높이만 고정: idle 콘텐츠(~308px)가 running/paused 콘텐츠(~136~183px)보다 커서
+    // justify-center로 인해 두 상태의 숫자 y좌표는 어차피 다르다. 이 min-h는 그 위치를
+    // 맞추는 게 아니라, 콘텐츠가 늘어나도 바깥 컨테이너 자체가 줄어들지 않게(찌그러지지
+    // 않게) 막는 용도다.
+    <div className="flex min-h-[22rem] w-[22rem] flex-col items-center justify-center gap-6">
       {isIdle ? (
         <>
           <TimeSpinner draft={timer.draft} onStep={timer.stepUnit} onSet={timer.setUnit} />
 
           <div className="relative w-full">
             <input
-              className="h-12 w-full rounded-xl border border-[#2f343d] bg-[#1e2127] pr-10 pl-4 text-[0.95rem] text-[#e8eaed] outline-none placeholder:text-[#6b727d] focus:border-[#4a515c]"
+              className={MESSAGE_INPUT}
               type="text"
               maxLength={MAX_MESSAGE_LENGTH}
               aria-label="알림 문구"
@@ -31,7 +40,7 @@ export default function CustomTimerView({ timer, permission, onStart }) {
             {timer.message !== '' && (
               <button
                 type="button"
-                className="absolute top-1/2 right-3 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-[1.1rem] leading-none text-[#9aa1ac] hover:text-[#e8eaed]"
+                className={CLEAR_BUTTON}
                 aria-label="알림 문구 지우기"
                 onClick={timer.clearMessage}
               >
