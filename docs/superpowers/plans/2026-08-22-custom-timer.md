@@ -1224,8 +1224,10 @@ export function useAudioKeepalive(active) {
 
     const osc = ctx.createOscillator()
     const gain = ctx.createGain()
-    // 정확히 0이면 무음으로 판정돼 면제가 안 될 수 있다. 들리지 않는 수준의 최소값.
-    gain.gain.value = 0.0001
+    // 정확히 0이면 무음으로 판정돼 면제를 못 받는다. Chrome은 대략 -72dBFS 아래를
+    // 무음으로 보므로 -80dBFS(0.0001)는 위험하고, -60dBFS(0.001)면 안전하면서
+    // 여전히 사람 귀에는 들리지 않는다. 스피커 아이콘이 안 뜨면 이 값을 의심할 것.
+    gain.gain.value = 0.001
     osc.frequency.value = 440
     osc.connect(gain).connect(ctx.destination)
     osc.start()
@@ -1255,7 +1257,7 @@ git add src/hooks/useAudioKeepalive.js
 git commit -m "feat: 백그라운드 탭 스로틀링 면제용 오디오 keepalive 훅"
 ```
 
-**만약 수동 검증(Task 11의 6·7번)에서 스피커 아이콘이 뜨지 않거나 알람이 여전히 늦는다면:** oscillator 대신 근사 무음 오디오 파일을 `loop`로 재생하는 방식으로 교체한다. 이 경우 `public/`에 1초짜리 무음 mp3를 넣고 `new Audio(url)` + `loop = true` + `volume = 0.001`로 바꾼다. 판단은 실측 후에 한다.
+**만약 수동 검증(Task 11)에서 스피커 아이콘이 뜨지 않거나 알람이 여전히 늦는다면:** 먼저 `gain.gain.value`를 `0.01`까지 올려 본다(그래도 거의 안 들린다). 그래도 안 되면 oscillator 대신 근사 무음 오디오 파일을 `loop`로 재생하는 방식으로 교체한다. 이 경우 `public/`에 1초짜리 무음 mp3를 넣고 `new Audio(url)` + `loop = true` + `volume = 0.001`로 바꾼다. 판단은 실측 후에 한다.
 
 ---
 
@@ -1313,8 +1315,11 @@ export function useOsNotification() {
     try {
       const n = new Notification(title, {
         body: NOTIFICATION_BODY,
-        // 클릭할 때까지 알림 센터에 남긴다.
+        // 클릭할 때까지 남겨 달라는 '요청'이다. Firefox는 무시하고,
+        // Chrome은 macOS 알림 스타일 설정을 따른다. 보장이 아니다.
         requireInteraction: true,
+        // 타이머를 연달아 쓰면 안 지운 알림이 쌓인다. 같은 tag로 하나만 유지.
+        tag: 'custom-timer-done',
       })
       n.onclick = () => {
         window.focus()

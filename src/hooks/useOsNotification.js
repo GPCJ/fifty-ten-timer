@@ -42,8 +42,11 @@ export function useOsNotification() {
     try {
       const n = new Notification(title, {
         body: NOTIFICATION_BODY,
-        // 클릭할 때까지 알림 센터에 남긴다.
+        // 클릭할 때까지 남겨 달라는 '요청'이다. Firefox는 무시하고,
+        // Chrome은 macOS 알림 스타일 설정을 따른다. 보장이 아니다.
         requireInteraction: true,
+        // 타이머를 연달아 쓰면 안 지운 알림이 쌓인다. 같은 tag로 하나만 유지.
+        tag: 'custom-timer-done',
       })
       n.onclick = () => {
         window.focus()

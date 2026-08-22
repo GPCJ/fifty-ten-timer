@@ -13,8 +13,10 @@ export function useAudioKeepalive(active) {
 
     const osc = ctx.createOscillator()
     const gain = ctx.createGain()
-    // 정확히 0이면 무음으로 판정돼 면제가 안 될 수 있다. 들리지 않는 수준의 최소값.
-    gain.gain.value = 0.0001
+    // 정확히 0이면 무음으로 판정돼 면제를 못 받는다. Chrome은 대략 -72dBFS 아래를
+    // 무음으로 보므로 -80dBFS(0.0001)는 위험하고, -60dBFS(0.001)면 안전하면서
+    // 여전히 사람 귀에는 들리지 않는다. 스피커 아이콘이 안 뜨면 이 값을 의심할 것.
+    gain.gain.value = 0.001
     osc.frequency.value = 440
     osc.connect(gain).connect(ctx.destination)
     osc.start()
