@@ -136,6 +136,13 @@ describe('formatHMS', () => {
     expect(formatHMS(60 * 60_000)).toBe('1:00:00')
     expect(formatHMS(23 * 3600_000 + 59 * 60_000 + 59_000)).toBe('23:59:59')
   })
+
+  it('숫자가 아니거나 무한대면 00:00', () => {
+    expect(formatHMS(NaN)).toBe('00:00')
+    expect(formatHMS(undefined)).toBe('00:00')
+    expect(formatHMS(Infinity)).toBe('00:00')
+    expect(formatHMS(-Infinity)).toBe('00:00')
+  })
 })
 
 describe('clampUnit — 직접 입력용, 범위 밖은 잘라낸다', () => {
@@ -196,6 +203,8 @@ Expected: FAIL — `formatHMS`, `clampUnit`, `wrapUnit`이 export되지 않아 i
 // 남은 ms를 카운트다운 표기로. 1시간 미만이면 MM:SS, 이상이면 H:MM:SS.
 // 남은 밀리초는 올림한다 — "1초 남음"이 0으로 보이면 안 되기 때문.
 export function formatHMS(ms) {
+  // Math.max(0, NaN)은 NaN이라 아래 clamp로는 못 거른다. 반드시 여기서 막는다.
+  if (!Number.isFinite(ms)) return '00:00'
   const total = Math.max(0, Math.ceil(ms / 1000))
   const h = Math.floor(total / 3600)
   const m = Math.floor((total % 3600) / 60)
