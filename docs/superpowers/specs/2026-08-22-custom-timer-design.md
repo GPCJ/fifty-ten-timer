@@ -48,7 +48,8 @@
 ```
 
 - 탭 라벨의 `●`는 해당 타이머가 실행 중임을 뜻한다. 보이지 않는 쪽의 상태를
-  알 수 있어야 하기 때문이다.
+  알 수 있어야 하기 때문이다. 50-10 탭은 `phase !== 'idle'`일 때, 타이머 탭은
+  `status === 'running' || status === 'paused'`일 때 표시한다.
 - ⚙ 알람 소리 설정은 두 탭이 공유하며 현재 위치를 유지한다.
 
 ### 배경색
@@ -188,6 +189,8 @@ const timer = useCustomTimer({ onFinish })
 
   `requireInteraction`으로 클릭 전까지 알림이 남는다. `onclick`에서
   `window.focus()` 후 `close()`.
+- 탭이 포커스된 상태에서도 알림은 **항상** 띄운다. 다른 모니터를 보고 있을 수
+  있으므로 포커스 여부로 억제하지 않는다.
 - 알림과 **동시에** 기존 `alarm.play()`를 호출한다. 소리 설정은 두 타이머가 공유한다.
 - 제약: HTTPS 또는 localhost에서만 동작한다. dev 서버(localhost)와 배포 환경
   (HTTPS) 모두 충족한다.
