@@ -1546,7 +1546,7 @@ git commit -m "feat: 커스텀 타이머 훅 (틱·저장·종료 콜백)"
 `src/components/TimeSpinner.jsx`를 새로 만든다.
 
 ```jsx
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { MAX_UNIT } from '../lib/timerMachine.js'
 
 const ARROW_CLASS =
@@ -1558,10 +1558,25 @@ const INPUT_CLASS =
 const UNIT_LABEL = { h: '시', m: '분', s: '초' }
 
 function UnitInput({ unit, value, onStep, onSet }) {
-  // 타이핑 중에는 버퍼를 보여준다. 포커스가 없으면 null이고 확정값을 보여준다.
+  // 타이핑 중 문자열을 그대로 보여주기 위한 버퍼. 값 자체는 즉시 반영한다 —
+  // blur까지 미루면 아직 반영 안 된 값 때문에 시작 버튼이 비활성인 채로 남는다.
   const [buffer, setBuffer] = useState(null)
+  // IME 조합 중에는 반영하지 않는다. 한글 입력 상태에서 조합 중간값이 숫자로 걸러지면
+  // 0이 들어가 버린다.
+  const composing = useRef(false)
   const shown = buffer ?? String(value).padStart(2, '0')
   const label = UNIT_LABEL[unit]
+
+  function commit(text) {
+    setBuffer(text)
+    if (!composing.current) onSet(unit, text === '' ? 0 : Number(text))
+  }
+
+  function step(delta) {
+    // 버퍼가 남아 있으면 ▲▼로 바뀐 값이 화면에 안 보인다. 버퍼를 비워 실제 값을 보여준다.
+    setBuffer(null)
+    onStep(unit, delta)
+  }
 
   return (
     <div className="flex flex-col items-center gap-2">
@@ -1569,7 +1584,7 @@ function UnitInput({ unit, value, onStep, onSet }) {
         type="button"
         className={ARROW_CLASS}
         aria-label={`${label} 증가`}
-        onClick={() => onStep(unit, 1)}
+        onClick={() => step(1)}
       >
         ▲
       </button>
@@ -1578,19 +1593,32 @@ function UnitInput({ unit, value, onStep, onSet }) {
         className={INPUT_CLASS}
         type="text"
         inputMode="numeric"
+        role="spinbutton"
         aria-label={label}
+        aria-valuenow={value}
+        aria-valuemin={0}
+        aria-valuemax={MAX_UNIT[unit]}
         value={shown}
-        onFocus={(e) => {
-          setBuffer(String(value))
-          e.target.select()
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => commit(e.target.value.replace(/\D/g, '').slice(0, 2))}
+        onCompositionStart={() => {
+          composing.current = true
         }}
-        onChange={(e) => setBuffer(e.target.value.replace(/\D/g, '').slice(0, 2))}
-        onBlur={() => {
-          onSet(unit, buffer === '' || buffer === null ? 0 : Number(buffer))
-          setBuffer(null)
+        onCompositionEnd={(e) => {
+          composing.current = false
+          commit(e.target.value.replace(/\D/g, '').slice(0, 2))
         }}
+        onBlur={() => setBuffer(null)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') e.currentTarget.blur()
+          if (e.key === 'ArrowUp') {
+            e.preventDefault()
+            step(1)
+          }
+          if (e.key === 'ArrowDown') {
+            e.preventDefault()
+            step(-1)
+          }
         }}
       />
 
@@ -1598,7 +1626,7 @@ function UnitInput({ unit, value, onStep, onSet }) {
         type="button"
         className={ARROW_CLASS}
         aria-label={`${label} 감소`}
-        onClick={() => onStep(unit, -1)}
+        onClick={() => step(-1)}
       >
         ▼
       </button>
@@ -1661,19 +1689,28 @@ const PRIMARY_BUTTON =
 const GHOST_BUTTON =
   'h-12 w-32 cursor-pointer rounded-full border border-[#2f343d] bg-transparent text-[1.05rem] text-[#9aa1ac] transition-colors hover:border-[#4a515c] hover:text-[#e8eaed]'
 
+const MESSAGE_INPUT =
+  'h-12 w-full rounded-xl border border-[#2f343d] bg-[#1e2127] pr-10 pl-4 text-[0.95rem] text-[#e8eaed] outline-none placeholder:text-[#7b828d] focus:border-[#4a515c]'
+
+const CLEAR_BUTTON =
+  'absolute top-1/2 right-3 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-[1.1rem] leading-none text-[#9aa1ac] hover:text-[#e8eaed]'
+
 export default function CustomTimerView({ timer, permission, onStart }) {
   const isIdle = timer.status === 'idle'
 
   return (
-    // 높이 고정: idle ↔ running 전환에서 숫자 위치가 움직이지 않게 한다.
-    <div className="flex h-[22rem] w-[22rem] flex-col items-center justify-center gap-6">
+    // 최소 높이만 고정: idle 콘텐츠(~308px)가 running/paused 콘텐츠(~136~183px)보다 커서
+    // justify-center로 인해 두 상태의 숫자 y좌표는 어차피 다르다. 이 min-h는 그 위치를
+    // 맞추는 게 아니라, 콘텐츠가 늘어나도 바깥 컨테이너 자체가 줄어들지 않게(찌그러지지
+    // 않게) 막는 용도다.
+    <div className="flex min-h-[22rem] w-[22rem] flex-col items-center justify-center gap-6">
       {isIdle ? (
         <>
           <TimeSpinner draft={timer.draft} onStep={timer.stepUnit} onSet={timer.setUnit} />
 
           <div className="relative w-full">
             <input
-              className="h-12 w-full rounded-xl border border-[#2f343d] bg-[#1e2127] pr-10 pl-4 text-[0.95rem] text-[#e8eaed] outline-none placeholder:text-[#6b727d] focus:border-[#4a515c]"
+              className={MESSAGE_INPUT}
               type="text"
               maxLength={MAX_MESSAGE_LENGTH}
               aria-label="알림 문구"
@@ -1684,7 +1721,7 @@ export default function CustomTimerView({ timer, permission, onStart }) {
             {timer.message !== '' && (
               <button
                 type="button"
-                className="absolute top-1/2 right-3 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-[1.1rem] leading-none text-[#9aa1ac] hover:text-[#e8eaed]"
+                className={CLEAR_BUTTON}
                 aria-label="알림 문구 지우기"
                 onClick={timer.clearMessage}
               >
