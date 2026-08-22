@@ -19,7 +19,8 @@ const BG = {
   done: 'bg-[#ff8c2b]', // 오렌지 (휴식 종료 후, 버튼 누를 때까지 유지)
 }
 
-// 커스텀 타이머 탭은 사이클 색을 따르지 않고 고정 다크 배경을 쓴다.
+// 커스텀 타이머는 정시 :50 같은 벽시계 리듬과 무관하므로 사이클 색을 따르면
+// 관계없는 상태 변화가 화면에 나타난다. 탭이 열려 있는 동안은 고정 다크로 둔다.
 const DARK_BG = 'bg-[#14161a]'
 
 export default function App() {
@@ -32,17 +33,22 @@ export default function App() {
 
   // 커스텀 타이머 종료: OS 알림에 맡기고 앱은 소리를 내지 않는다.
   // 알림을 띄우지 못한 경우에만(권한 거부·미지원) 비프음으로 폴백한다.
+  // notification 객체는 렌더마다 새로 만들어지므로 의존성으로 쓰면 메모가 무의미하다.
+  // 훅 안에서 useCallback([])으로 고정된 notify만 의존한다.
+  const { notify } = notification
   const handleTimerFinish = useCallback(
     (message) => {
-      const shown = notification.notify(message || DEFAULT_NOTIFICATION_TITLE)
+      const shown = notify(message || DEFAULT_NOTIFICATION_TITLE)
       if (!shown) playBeep()
     },
-    [notification],
+    [notify],
   )
 
   const timer = useCustomTimer({ onFinish: handleTimerFinish })
 
-  // 타이머가 도는 동안만 백그라운드 스로틀링을 면제받는다.
+  // paused는 인터벌이 아예 없으므로 스로틀링을 면제받을 이유가 없다. running일 때만
+  // 켜 두면 탭 스피커 아이콘도 실제로 카운트가 도는 동안에만 뜨고,
+  // 부수적으로 AudioContext가 깨어 있어 폴백 비프음이 바로 나온다.
   useAudioKeepalive(timer.status === 'running')
 
   function handleCyclePress() {
@@ -50,10 +56,10 @@ export default function App() {
     cycle.press()
   }
 
-  async function handleTimerStart() {
+  function handleTimerStart() {
     alarm.unlock() // 폴백 비프음을 위해 오디오 컨텍스트를 깨워 둔다
-    await notification.request() // 사용자 제스처 안에서만 프롬프트가 뜬다
-    timer.start()
+    timer.start() // 권한 응답을 기다리지 않는다 — 클릭 즉시 카운트가 시작돼야 한다
+    notification.request() // 같은 제스처 안에서 동기 호출되므로 프롬프트는 정상적으로 뜬다
   }
 
   const background = tab === 'timer' ? DARK_BG : BG[cycle.background]
@@ -65,7 +71,12 @@ export default function App() {
       <TabBar
         tab={tab}
         onChange={setTab}
-        running={{ cycle: cycle.phase !== 'idle', timer: timer.isActive }}
+        running={{
+          // "실행 중" = 지금 실제로 카운트가 도는 상태만. done(휴식 끝 대기)이나
+          // paused까지 포함하면 라벨이 사실과 달라진다.
+          cycle: cycle.phase === 'armed' || cycle.phase === 'break',
+          timer: timer.status === 'running',
+        }}
       />
 
       <button
