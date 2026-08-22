@@ -751,6 +751,7 @@ import {
   readMessage,
   writeMessage,
 } from './timerStorage.js'
+import { MAX_MESSAGE_LENGTH } from '../constants.js'
 
 // localStorage와 같은 모양의 가짜 저장소
 function fakeStore(initial = {}) {
@@ -808,6 +809,32 @@ describe('readDraft', () => {
   it('저장소가 없으면 기본값', () => {
     expect(readDraft(null)).toEqual(DEFAULT_DRAFT)
   })
+
+  it('JSON이 null/배열/숫자로 파싱되면 기본값', () => {
+    expect(readDraft(fakeStore({ [KEY_DRAFT]: 'null' }))).toEqual(DEFAULT_DRAFT)
+    expect(readDraft(fakeStore({ [KEY_DRAFT]: '[1,2,3]' }))).toEqual(DEFAULT_DRAFT)
+    expect(readDraft(fakeStore({ [KEY_DRAFT]: '42' }))).toEqual(DEFAULT_DRAFT)
+  })
+
+  describe('기본값 경로마다 매번 새로운 객체를 돌려준다', () => {
+    const cases = {
+      '저장소가 없음(null)': () => null,
+      '빈 저장소(키 없음)': () => fakeStore(),
+      '잘못된 draft가 저장됨': () => fakeStore({ [KEY_DRAFT]: '{"h":99,"m":0,"s":0}' }),
+      '저장소가 예외를 던짐': () => throwingStore,
+    }
+
+    for (const [name, makeStore] of Object.entries(cases)) {
+      it(`${name} - 반환값을 고쳐도 다음 읽기에 영향 없다`, () => {
+        const store = makeStore()
+        const first = readDraft(store)
+        const second = readDraft(store)
+        expect(first).not.toBe(second)
+        first.h = 99
+        expect(readDraft(store)).toEqual(DEFAULT_DRAFT)
+      })
+    }
+  })
 })
 
 describe('writeDraft', () => {
@@ -819,6 +846,17 @@ describe('writeDraft', () => {
 
   it('저장소가 예외를 던져도 터지지 않는다', () => {
     expect(() => writeDraft({ h: 0, m: 1, s: 0 }, throwingStore)).not.toThrow()
+  })
+
+  it('여분의 키는 저장하지 않는다', () => {
+    const store = fakeStore()
+    writeDraft({ h: 1, m: 2, s: 3, evil: 'x' }, store)
+    expect(store._map.get(KEY_DRAFT)).toBe('{"h":1,"m":2,"s":3}')
+  })
+
+  it('draft가 undefined면 호출자 버그로 보고 예외를 던진다', () => {
+    const store = fakeStore()
+    expect(() => writeDraft(undefined, store)).toThrow()
   })
 })
 
@@ -844,6 +882,36 @@ describe('readMessage / writeMessage', () => {
     expect(readMessage(throwingStore)).toBe('')
     expect(() => writeMessage('x', throwingStore)).not.toThrow()
   })
+
+  it('저장된 값이 문자열이 아니면 빈 문자열 (숫자 - catch로 걸러짐)', () => {
+    const store = { getItem: () => 12345, setItem: () => {}, removeItem: () => {} }
+    expect(readMessage(store)).toBe('')
+  })
+
+  it('저장된 값이 이터러블 비문자열이면 빈 문자열 (배열 - typeof 가드로 걸러짐)', () => {
+    // 배열은 이터러블이라 [...raw]가 예외 없이 성공한다.
+    // typeof 가드가 없으면 catch를 거치지 않고 'xyz'가 그대로 반환된다.
+    const store = { getItem: () => ['x', 'y', 'z'], setItem: () => {}, removeItem: () => {} }
+    expect(readMessage(store)).toBe('')
+  })
+
+  it('빈 문자열이 저장돼 있으면 그대로 빈 문자열을 돌려준다', () => {
+    const store = fakeStore({ [KEY_MESSAGE]: '' })
+    expect(readMessage(store)).toBe('')
+  })
+
+  it('길이 제한을 넘는 값은 코드포인트 기준으로 자르고 서로게이트 쌍을 반으로 자르지 않는다', () => {
+    const longMessage = 'a'.repeat(MAX_MESSAGE_LENGTH - 1) + '😀' + 'z'.repeat(20)
+    const store = fakeStore({ [KEY_MESSAGE]: longMessage })
+    expect(readMessage(store)).toBe('a'.repeat(MAX_MESSAGE_LENGTH - 1) + '😀')
+  })
+
+  it('null을 저장하면 문자열 "null" 대신 키를 지운다', () => {
+    const store = fakeStore({ [KEY_MESSAGE]: '이전 값' })
+    writeMessage(null, store)
+    expect(store._map.has(KEY_MESSAGE)).toBe(false)
+    expect(readMessage(store)).toBe('')
+  })
 })
 ```
 
@@ -858,6 +926,7 @@ Expected: FAIL — `src/lib/timerStorage.js`가 없어 import 실패
 
 ```js
 import { MAX_UNIT } from './timerMachine.js'
+import { MAX_MESSAGE_LENGTH } from '../constants.js'
 
 // 기존 알람 소리 설정(timer.alarmSound.*)과 같은 접두어 규칙을 따른다.
 export const KEY_DRAFT = 'timer.custom.draft'
@@ -874,6 +943,16 @@ function defaultStore() {
   } catch {
     return null
   }
+}
+
+// 저장 실패는 한 번만 알린다. 훅이 값이 바뀔 때마다 쓰기 때문에
+// 용량이 차 있으면 경고가 끝없이 쌓인다.
+let warned = false
+
+function warnWriteFailure(e) {
+  if (warned) return
+  warned = true
+  console.warn('타이머 설정을 저장하지 못했습니다.', e)
 }
 
 function isValidUnit(value, max) {
@@ -897,7 +976,6 @@ export function readDraft(store = defaultStore()) {
     if (!raw) return { ...DEFAULT_DRAFT }
     const parsed = JSON.parse(raw)
     if (!isValidDraft(parsed)) {
-      store.removeItem(KEY_DRAFT)
       return { ...DEFAULT_DRAFT }
     }
     return { h: parsed.h, m: parsed.m, s: parsed.s }
@@ -907,18 +985,24 @@ export function readDraft(store = defaultStore()) {
 }
 
 export function writeDraft(draft, store = defaultStore()) {
+  // 직렬화는 try 밖·guard 위에서 — 여기서 터진다면 저장소 문제가 아니라
+  // 호출자 버그이고, 환경에 관계없이 항상 터져야 한다.
+  const json = JSON.stringify({ h: draft.h, m: draft.m, s: draft.s })
   if (!store) return
   try {
-    store.setItem(KEY_DRAFT, JSON.stringify({ h: draft.h, m: draft.m, s: draft.s }))
-  } catch {
-    // 용량 초과·차단. 저장을 포기한다.
+    store.setItem(KEY_DRAFT, json)
+  } catch (e) {
+    warnWriteFailure(e)
   }
 }
 
 export function readMessage(store = defaultStore()) {
   if (!store) return ''
   try {
-    return store.getItem(KEY_MESSAGE) ?? ''
+    const raw = store.getItem(KEY_MESSAGE)
+    // 저장값은 손댈 수 있는 입력이다. 리듀서와 같은 한도로 잘라서 돌려준다.
+    if (typeof raw !== 'string') return ''
+    return [...raw].slice(0, MAX_MESSAGE_LENGTH).join('')
   } catch {
     return ''
   }
@@ -927,10 +1011,10 @@ export function readMessage(store = defaultStore()) {
 export function writeMessage(message, store = defaultStore()) {
   if (!store) return
   try {
-    if (message === '') store.removeItem(KEY_MESSAGE)
+    if (!message) store.removeItem(KEY_MESSAGE)
     else store.setItem(KEY_MESSAGE, message)
-  } catch {
-    // 저장 실패는 무시한다.
+  } catch (e) {
+    warnWriteFailure(e)
   }
 }
 ```
