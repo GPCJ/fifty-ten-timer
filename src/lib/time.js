@@ -26,6 +26,8 @@ export function formatClock(d) {
 // 남은 ms를 카운트다운 표기로. 1시간 미만이면 MM:SS, 이상이면 H:MM:SS.
 // 남은 밀리초는 올림한다 — "1초 남음"이 0으로 보이면 안 되기 때문.
 export function formatHMS(ms) {
+  // NaN·Infinity 등 유한하지 않은 값은 화면에 "NaN:NaN"으로 새지 않도록 0으로 내린다.
+  if (!Number.isFinite(ms)) return '00:00'
   const total = Math.max(0, Math.ceil(ms / 1000))
   const h = Math.floor(total / 3600)
   const m = Math.floor((total % 3600) / 60)

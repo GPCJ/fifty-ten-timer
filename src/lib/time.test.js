@@ -33,6 +33,13 @@ describe('formatHMS', () => {
     expect(formatHMS(60 * 60_000)).toBe('1:00:00')
     expect(formatHMS(23 * 3600_000 + 59 * 60_000 + 59_000)).toBe('23:59:59')
   })
+
+  it('숫자가 아니거나 무한대면 00:00', () => {
+    expect(formatHMS(NaN)).toBe('00:00')
+    expect(formatHMS(undefined)).toBe('00:00')
+    expect(formatHMS(Infinity)).toBe('00:00')
+    expect(formatHMS(-Infinity)).toBe('00:00')
+  })
 })
 
 describe('clampUnit — 직접 입력용, 범위 밖은 잘라낸다', () => {
