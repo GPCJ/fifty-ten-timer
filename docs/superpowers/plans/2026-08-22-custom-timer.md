@@ -136,6 +136,13 @@ describe('formatHMS', () => {
     expect(formatHMS(60 * 60_000)).toBe('1:00:00')
     expect(formatHMS(23 * 3600_000 + 59 * 60_000 + 59_000)).toBe('23:59:59')
   })
+
+  it('숫자가 아니거나 무한대면 00:00', () => {
+    expect(formatHMS(NaN)).toBe('00:00')
+    expect(formatHMS(undefined)).toBe('00:00')
+    expect(formatHMS(Infinity)).toBe('00:00')
+    expect(formatHMS(-Infinity)).toBe('00:00')
+  })
 })
 
 describe('clampUnit — 직접 입력용, 범위 밖은 잘라낸다', () => {
@@ -196,6 +203,8 @@ Expected: FAIL — `formatHMS`, `clampUnit`, `wrapUnit`이 export되지 않아 i
 // 남은 ms를 카운트다운 표기로. 1시간 미만이면 MM:SS, 이상이면 H:MM:SS.
 // 남은 밀리초는 올림한다 — "1초 남음"이 0으로 보이면 안 되기 때문.
 export function formatHMS(ms) {
+  // Math.max(0, NaN)은 NaN이라 아래 clamp로는 못 거른다. 반드시 여기서 막는다.
+  if (!Number.isFinite(ms)) return '00:00'
   const total = Math.max(0, Math.ceil(ms / 1000))
   const h = Math.floor(total / 3600)
   const m = Math.floor((total % 3600) / 60)
@@ -271,6 +280,7 @@ import {
   draftToMs,
   timerReducer,
   MAX_UNIT,
+  canStart,
 } from './timerMachine.js'
 
 const T0 = 1_700_000_000_000 // 임의의 고정 시각
@@ -284,6 +294,10 @@ describe('draftToMs', () => {
     expect(draftToMs({ h: 0, m: 0, s: 0 })).toBe(0)
     expect(draftToMs({ h: 0, m: 25, s: 0 })).toBe(25 * 60_000)
     expect(draftToMs({ h: 1, m: 2, s: 3 })).toBe(3_723_000)
+  })
+
+  it('최대값 23:59:59는 86,399,000ms', () => {
+    expect(draftToMs({ h: 23, m: 59, s: 59 })).toBe(86_399_000)
   })
 })
 
@@ -321,6 +335,11 @@ describe('START', () => {
     const running = timerReducer(withDraft(0, 1, 0), { type: 'START' }, T0)
     expect(timerReducer(running, { type: 'START' }, T0 + 5)).toBe(running)
   })
+
+  it('draft가 비유한값이면 무시한다 (같은 state 참조를 그대로 돌려준다)', () => {
+    const state = withDraft(NaN, 0, 0)
+    expect(timerReducer(state, { type: 'START' }, T0)).toBe(state)
+  })
 })
 
 describe('PAUSE / RESUME', () => {
@@ -357,6 +376,22 @@ describe('PAUSE / RESUME', () => {
     const idle = withDraft(0, 10, 0)
     expect(timerReducer(idle, { type: 'RESUME' }, T0)).toBe(idle)
   })
+
+  it('정확히 마감 시각에 PAUSE하면 idle + justFinished로 처리한다', () => {
+    const running = timerReducer(withDraft(0, 0, 5), { type: 'START' }, T0)
+    const paused = timerReducer(running, { type: 'PAUSE' }, T0 + 5000)
+    expect(paused.status).toBe('idle')
+    expect(paused.endAt).toBeNull()
+    expect(paused.remainingMs).toBe(0)
+    expect(paused.justFinished).toBe(true)
+  })
+
+  it('마감을 지난 뒤 PAUSE해도 idle + justFinished로 처리한다', () => {
+    const running = timerReducer(withDraft(0, 0, 5), { type: 'START' }, T0)
+    const paused = timerReducer(running, { type: 'PAUSE' }, T0 + 600_000)
+    expect(paused.status).toBe('idle')
+    expect(paused.justFinished).toBe(true)
+  })
 })
 
 describe('CANCEL', () => {
@@ -375,6 +410,16 @@ describe('CANCEL', () => {
   it('이미 idle이면 무시한다', () => {
     const idle = withDraft(0, 10, 0)
     expect(timerReducer(idle, { type: 'CANCEL' }, T0)).toBe(idle)
+  })
+
+  it('paused 상태에서도 idle로 돌아가며 draft와 문구를 보존한다', () => {
+    let s = createInitialState({ draft: { h: 0, m: 20, s: 0 }, message: '집중' })
+    s = timerReducer(s, { type: 'START' }, T0)
+    s = timerReducer(s, { type: 'PAUSE' }, T0 + 1000)
+    const cancelled = timerReducer(s, { type: 'CANCEL' }, T0 + 2000)
+    expect(cancelled.status).toBe('idle')
+    expect(cancelled.draft).toEqual({ h: 0, m: 20, s: 0 })
+    expect(cancelled.message).toBe('집중')
   })
 })
 
@@ -417,12 +462,29 @@ describe('TICK', () => {
   })
 })
 
+describe('시계가 뒤로 갈 때 (TICK)', () => {
+  it('마감 전에 시계가 뒤로 가면 남은 시간이 늘어난다 (드리프트 없음의 대가)', () => {
+    const running = timerReducer(withDraft(0, 10, 0), { type: 'START' }, T0)
+    const ticked = timerReducer(running, { type: 'TICK' }, T0 - 60_000)
+    expect(ticked.status).toBe('running')
+    expect(ticked.remainingMs).toBe(10 * 60_000 + 60_000)
+  })
+})
+
 describe('CONSUME_FINISH', () => {
   it('플래그를 내린다', () => {
     const running = timerReducer(withDraft(0, 0, 1), { type: 'START' }, T0)
     const done = timerReducer(running, { type: 'TICK' }, T0 + 1000)
     const consumed = timerReducer(done, { type: 'CONSUME_FINISH' }, T0 + 1000)
     expect(consumed.justFinished).toBe(false)
+  })
+
+  it('두 번째 호출은 같은 state 참조를 그대로 돌려준다', () => {
+    const running = timerReducer(withDraft(0, 0, 1), { type: 'START' }, T0)
+    const done = timerReducer(running, { type: 'TICK' }, T0 + 1000)
+    const consumed = timerReducer(done, { type: 'CONSUME_FINISH' }, T0 + 1000)
+    const consumedAgain = timerReducer(consumed, { type: 'CONSUME_FINISH' }, T0 + 1000)
+    expect(consumedAgain).toBe(consumed)
   })
 })
 
@@ -440,6 +502,11 @@ describe('SET_UNIT — 직접 입력', () => {
   it('running 중에는 무시한다', () => {
     const running = timerReducer(withDraft(0, 10, 0), { type: 'START' }, T0)
     expect(timerReducer(running, { type: 'SET_UNIT', unit: 'm', value: 5 }, T0)).toBe(running)
+  })
+
+  it('이미 같은 값이면 같은 state 참조를 그대로 돌려준다', () => {
+    const state = withDraft(0, 5, 0)
+    expect(timerReducer(state, { type: 'SET_UNIT', unit: 'm', value: 5 }, T0)).toBe(state)
   })
 })
 
@@ -463,9 +530,29 @@ describe('STEP_UNIT — ▲▼', () => {
     const s = timerReducer(withDraft(1, 30, 45), { type: 'STEP_UNIT', unit: 'm', delta: 1 }, T0)
     expect(s.draft).toEqual({ h: 1, m: 31, s: 45 })
   })
+
+  it('running 중에는 무시한다', () => {
+    const running = timerReducer(withDraft(0, 10, 0), { type: 'START' }, T0)
+    expect(timerReducer(running, { type: 'STEP_UNIT', unit: 'm', delta: 1 }, T0)).toBe(running)
+  })
+
+  it('delta가 ±1을 벗어나도 두 번 모듈로 연산으로 올바르게 순환한다', () => {
+    const s = timerReducer(withDraft(0, 0, 0), { type: 'STEP_UNIT', unit: 'm', delta: -70 }, T0)
+    expect(s.draft.m).toBe(50)
+  })
+
+  it('delta가 0이면 같은 state 참조를 그대로 돌려준다', () => {
+    const state = withDraft(0, 10, 0)
+    expect(timerReducer(state, { type: 'STEP_UNIT', unit: 'm', delta: 0 }, T0)).toBe(state)
+  })
+
+  it('한 바퀴를 꽉 채워 돌아오면 같은 state 참조를 그대로 돌려준다', () => {
+    const state = withDraft(0, 10, 0)
+    expect(timerReducer(state, { type: 'STEP_UNIT', unit: 'm', delta: 60 }, T0)).toBe(state)
+  })
 })
 
-describe('SET_MESSAGE / CLEAR_MESSAGE', () => {
+describe('SET_MESSAGE', () => {
   it('문구를 설정한다', () => {
     const s = timerReducer(createInitialState(), { type: 'SET_MESSAGE', value: '회의 시작' }, T0)
     expect(s.message).toBe('회의 시작')
@@ -477,10 +564,22 @@ describe('SET_MESSAGE / CLEAR_MESSAGE', () => {
     expect(s.message).toHaveLength(100)
   })
 
-  it('CLEAR_MESSAGE는 빈 문자열로 만든다', () => {
-    let s = timerReducer(createInitialState(), { type: 'SET_MESSAGE', value: '회의' }, T0)
-    s = timerReducer(s, { type: 'CLEAR_MESSAGE' }, T0)
+  it('running 중에는 무시한다', () => {
+    const running = timerReducer(withDraft(0, 10, 0), { type: 'START' }, T0)
+    expect(timerReducer(running, { type: 'SET_MESSAGE', value: '변경' }, T0)).toBe(running)
+  })
+
+  it('문자열이 아니면 빈 문자열로 저장한다', () => {
+    const s = timerReducer(createInitialState(), { type: 'SET_MESSAGE', value: undefined }, T0)
     expect(s.message).toBe('')
+  })
+
+  it('코드 포인트 경계에서 자른다 (이모지가 반쪽으로 남지 않는다)', () => {
+    const raw = 'ㄱ'.repeat(99) + '🎉'
+    const s = timerReducer(createInitialState(), { type: 'SET_MESSAGE', value: raw }, T0)
+    const chars = [...s.message]
+    expect(chars).toHaveLength(100)
+    expect(chars[99]).toBe('🎉')
   })
 })
 
@@ -494,6 +593,31 @@ describe('알 수 없는 액션', () => {
   it('state를 그대로 돌려준다', () => {
     const state = createInitialState()
     expect(timerReducer(state, { type: 'NOPE' }, T0)).toBe(state)
+  })
+})
+
+describe('canStart', () => {
+  it('draft 합계가 0이면 false', () => {
+    expect(canStart(withDraft(0, 0, 0))).toBe(false)
+  })
+
+  it('draft가 비유한값이면 false', () => {
+    expect(canStart(withDraft(NaN, 0, 0))).toBe(false)
+  })
+
+  it('running이면 false', () => {
+    const running = timerReducer(withDraft(0, 1, 0), { type: 'START' }, T0)
+    expect(canStart(running)).toBe(false)
+  })
+
+  it('paused면 false', () => {
+    const running = timerReducer(withDraft(0, 1, 0), { type: 'START' }, T0)
+    const paused = timerReducer(running, { type: 'PAUSE' }, T0 + 1000)
+    expect(canStart(paused)).toBe(false)
+  })
+
+  it('idle이고 draft 합계가 양수면 true', () => {
+    expect(canStart(withDraft(0, 1, 0))).toBe(true)
   })
 })
 ```
@@ -512,6 +636,7 @@ import { clampUnit, wrapUnit } from './time.js'
 import { MAX_MESSAGE_LENGTH } from '../constants.js'
 
 // 각 단위의 최대값. 시는 하루를 넘기지 않는다.
+// 키 순서(h, m, s)가 곧 표시 순서다 — TimeSpinner가 Object.keys(MAX_UNIT)로 컬럼을 그린다.
 export const MAX_UNIT = { h: 23, m: 59, s: 59 }
 
 // 상태 모양
@@ -521,15 +646,14 @@ export const MAX_UNIT = { h: 23, m: 59, s: 59 }
 //   remainingMs 표시용 남은 시간. running이면 틱마다 갱신, paused면 고정.
 //   message     알림에 띄울 문구
 //   justFinished 방금 종료됐다는 1회성 신호. 훅이 소비한다.
-export function createInitialState(overrides = {}) {
+export function createInitialState({ draft, message } = {}) {
   return {
     status: 'idle',
-    draft: { h: 0, m: 0, s: 0 },
+    draft: draft ?? { h: 0, m: 0, s: 0 },
     endAt: null,
     remainingMs: 0,
-    message: '',
+    message: message ?? '',
     justFinished: false,
-    ...overrides,
   }
 }
 
@@ -537,25 +661,36 @@ export function draftToMs(draft) {
   return ((draft.h * 60 + draft.m) * 60 + draft.s) * 1000
 }
 
+// 파생 상태. 리듀서와 같은 판단 기준을 쓰도록 여기 둔다 —
+// 뷰가 따로 계산하면 START 가드와 어긋날 수 있다.
+export function canStart(state) {
+  return state.status === 'idle' && draftToMs(state.draft) > 0
+}
+
+
 // 순수 함수. 부작용 없음. 현재 시각은 반드시 인자로 받는다.
 // 변화가 없는 경우 같은 state 참조를 그대로 돌려줘서 불필요한 리렌더를 막는다.
 export function timerReducer(state, action, now) {
   switch (action.type) {
     case 'START': {
-      if (state.status !== 'idle') return state
-      const totalMs = draftToMs(state.draft)
-      if (totalMs <= 0) return state
-      return { ...state, status: 'running', endAt: now + totalMs, remainingMs: totalMs }
+      if (!canStart(state)) return state
+      return {
+        ...state,
+        status: 'running',
+        endAt: now + draftToMs(state.draft),
+        remainingMs: draftToMs(state.draft),
+      }
     }
 
     case 'PAUSE': {
       if (state.status !== 'running') return state
-      return {
-        ...state,
-        status: 'paused',
-        endAt: null,
-        remainingMs: Math.max(0, state.endAt - now),
+      const remaining = state.endAt - now
+      // 마지막 틱 직전에 일시정지가 들어오면 이미 종료 시각을 넘긴 상태다.
+      // 여기서 종료로 처리하지 않으면 알람이 통째로 사라진다.
+      if (remaining <= 0) {
+        return { ...state, status: 'idle', endAt: null, remainingMs: 0, justFinished: true }
       }
+      return { ...state, status: 'paused', endAt: null, remainingMs: remaining }
     }
 
     case 'RESUME': {
@@ -570,6 +705,8 @@ export function timerReducer(state, action, now) {
 
     case 'TICK': {
       if (state.status !== 'running') return state
+      // 벽시계 기준 계산이다: 시스템 시계가 뒤로 가면 남은 시간이 늘어난다.
+      // 절전·최대절전 후 재개 시 정확히 맞아떨어지게 하려고 받아들이는 대가다.
       const remaining = state.endAt - now
       if (remaining > 0) return { ...state, remainingMs: remaining }
       // 틱이 늦게 도착해 한참 지났더라도 여기서 한 번만 종료 처리된다.
@@ -593,19 +730,18 @@ export function timerReducer(state, action, now) {
       if (state.status !== 'idle') return state
       const current = state.draft[action.unit]
       const next = wrapUnit(current + action.delta, MAX_UNIT[action.unit])
+      if (next === current) return state
       return { ...state, draft: { ...state.draft, [action.unit]: next } }
     }
 
     case 'SET_MESSAGE': {
       if (state.status !== 'idle') return state
-      const next = String(action.value).slice(0, MAX_MESSAGE_LENGTH)
+      // 문자열이 아니면 빈 값으로. 자를 때는 코드 포인트 단위로 잘라
+      // 이모지가 반쪽만 남지 않게 한다.
+      const raw = typeof action.value === 'string' ? action.value : ''
+      const next = [...raw].slice(0, MAX_MESSAGE_LENGTH).join('')
       if (next === state.message) return state
       return { ...state, message: next }
-    }
-
-    case 'CLEAR_MESSAGE': {
-      if (state.message === '') return state
-      return { ...state, message: '' }
     }
 
     default:
@@ -650,6 +786,7 @@ import {
   readMessage,
   writeMessage,
 } from './timerStorage.js'
+import { MAX_MESSAGE_LENGTH } from '../constants.js'
 
 // localStorage와 같은 모양의 가짜 저장소
 function fakeStore(initial = {}) {
@@ -707,6 +844,32 @@ describe('readDraft', () => {
   it('저장소가 없으면 기본값', () => {
     expect(readDraft(null)).toEqual(DEFAULT_DRAFT)
   })
+
+  it('JSON이 null/배열/숫자로 파싱되면 기본값', () => {
+    expect(readDraft(fakeStore({ [KEY_DRAFT]: 'null' }))).toEqual(DEFAULT_DRAFT)
+    expect(readDraft(fakeStore({ [KEY_DRAFT]: '[1,2,3]' }))).toEqual(DEFAULT_DRAFT)
+    expect(readDraft(fakeStore({ [KEY_DRAFT]: '42' }))).toEqual(DEFAULT_DRAFT)
+  })
+
+  describe('기본값 경로마다 매번 새로운 객체를 돌려준다', () => {
+    const cases = {
+      '저장소가 없음(null)': () => null,
+      '빈 저장소(키 없음)': () => fakeStore(),
+      '잘못된 draft가 저장됨': () => fakeStore({ [KEY_DRAFT]: '{"h":99,"m":0,"s":0}' }),
+      '저장소가 예외를 던짐': () => throwingStore,
+    }
+
+    for (const [name, makeStore] of Object.entries(cases)) {
+      it(`${name} - 반환값을 고쳐도 다음 읽기에 영향 없다`, () => {
+        const store = makeStore()
+        const first = readDraft(store)
+        const second = readDraft(store)
+        expect(first).not.toBe(second)
+        first.h = 99
+        expect(readDraft(store)).toEqual(DEFAULT_DRAFT)
+      })
+    }
+  })
 })
 
 describe('writeDraft', () => {
@@ -718,6 +881,17 @@ describe('writeDraft', () => {
 
   it('저장소가 예외를 던져도 터지지 않는다', () => {
     expect(() => writeDraft({ h: 0, m: 1, s: 0 }, throwingStore)).not.toThrow()
+  })
+
+  it('여분의 키는 저장하지 않는다', () => {
+    const store = fakeStore()
+    writeDraft({ h: 1, m: 2, s: 3, evil: 'x' }, store)
+    expect(store._map.get(KEY_DRAFT)).toBe('{"h":1,"m":2,"s":3}')
+  })
+
+  it('draft가 undefined면 호출자 버그로 보고 예외를 던진다', () => {
+    const store = fakeStore()
+    expect(() => writeDraft(undefined, store)).toThrow()
   })
 })
 
@@ -743,6 +917,36 @@ describe('readMessage / writeMessage', () => {
     expect(readMessage(throwingStore)).toBe('')
     expect(() => writeMessage('x', throwingStore)).not.toThrow()
   })
+
+  it('저장된 값이 문자열이 아니면 빈 문자열 (숫자 - catch로 걸러짐)', () => {
+    const store = { getItem: () => 12345, setItem: () => {}, removeItem: () => {} }
+    expect(readMessage(store)).toBe('')
+  })
+
+  it('저장된 값이 이터러블 비문자열이면 빈 문자열 (배열 - typeof 가드로 걸러짐)', () => {
+    // 배열은 이터러블이라 [...raw]가 예외 없이 성공한다.
+    // typeof 가드가 없으면 catch를 거치지 않고 'xyz'가 그대로 반환된다.
+    const store = { getItem: () => ['x', 'y', 'z'], setItem: () => {}, removeItem: () => {} }
+    expect(readMessage(store)).toBe('')
+  })
+
+  it('빈 문자열이 저장돼 있으면 그대로 빈 문자열을 돌려준다', () => {
+    const store = fakeStore({ [KEY_MESSAGE]: '' })
+    expect(readMessage(store)).toBe('')
+  })
+
+  it('길이 제한을 넘는 값은 코드포인트 기준으로 자르고 서로게이트 쌍을 반으로 자르지 않는다', () => {
+    const longMessage = 'a'.repeat(MAX_MESSAGE_LENGTH - 1) + '😀' + 'z'.repeat(20)
+    const store = fakeStore({ [KEY_MESSAGE]: longMessage })
+    expect(readMessage(store)).toBe('a'.repeat(MAX_MESSAGE_LENGTH - 1) + '😀')
+  })
+
+  it('null을 저장하면 문자열 "null" 대신 키를 지운다', () => {
+    const store = fakeStore({ [KEY_MESSAGE]: '이전 값' })
+    writeMessage(null, store)
+    expect(store._map.has(KEY_MESSAGE)).toBe(false)
+    expect(readMessage(store)).toBe('')
+  })
 })
 ```
 
@@ -757,6 +961,7 @@ Expected: FAIL — `src/lib/timerStorage.js`가 없어 import 실패
 
 ```js
 import { MAX_UNIT } from './timerMachine.js'
+import { MAX_MESSAGE_LENGTH } from '../constants.js'
 
 // 기존 알람 소리 설정(timer.alarmSound.*)과 같은 접두어 규칙을 따른다.
 export const KEY_DRAFT = 'timer.custom.draft'
@@ -773,6 +978,16 @@ function defaultStore() {
   } catch {
     return null
   }
+}
+
+// 저장 실패는 한 번만 알린다. 훅이 값이 바뀔 때마다 쓰기 때문에
+// 용량이 차 있으면 경고가 끝없이 쌓인다.
+let warned = false
+
+function warnWriteFailure(e) {
+  if (warned) return
+  warned = true
+  console.warn('타이머 설정을 저장하지 못했습니다.', e)
 }
 
 function isValidUnit(value, max) {
@@ -796,7 +1011,6 @@ export function readDraft(store = defaultStore()) {
     if (!raw) return { ...DEFAULT_DRAFT }
     const parsed = JSON.parse(raw)
     if (!isValidDraft(parsed)) {
-      store.removeItem(KEY_DRAFT)
       return { ...DEFAULT_DRAFT }
     }
     return { h: parsed.h, m: parsed.m, s: parsed.s }
@@ -806,18 +1020,24 @@ export function readDraft(store = defaultStore()) {
 }
 
 export function writeDraft(draft, store = defaultStore()) {
+  // 직렬화는 try 밖·guard 위에서 — 여기서 터진다면 저장소 문제가 아니라
+  // 호출자 버그이고, 환경에 관계없이 항상 터져야 한다.
+  const json = JSON.stringify({ h: draft.h, m: draft.m, s: draft.s })
   if (!store) return
   try {
-    store.setItem(KEY_DRAFT, JSON.stringify({ h: draft.h, m: draft.m, s: draft.s }))
-  } catch {
-    // 용량 초과·차단. 저장을 포기한다.
+    store.setItem(KEY_DRAFT, json)
+  } catch (e) {
+    warnWriteFailure(e)
   }
 }
 
 export function readMessage(store = defaultStore()) {
   if (!store) return ''
   try {
-    return store.getItem(KEY_MESSAGE) ?? ''
+    const raw = store.getItem(KEY_MESSAGE)
+    // 저장값은 손댈 수 있는 입력이다. 리듀서와 같은 한도로 잘라서 돌려준다.
+    if (typeof raw !== 'string') return ''
+    return [...raw].slice(0, MAX_MESSAGE_LENGTH).join('')
   } catch {
     return ''
   }
@@ -826,10 +1046,10 @@ export function readMessage(store = defaultStore()) {
 export function writeMessage(message, store = defaultStore()) {
   if (!store) return
   try {
-    if (message === '') store.removeItem(KEY_MESSAGE)
+    if (!message) store.removeItem(KEY_MESSAGE)
     else store.setItem(KEY_MESSAGE, message)
-  } catch {
-    // 저장 실패는 무시한다.
+  } catch (e) {
+    warnWriteFailure(e)
   }
 }
 ```
@@ -868,6 +1088,9 @@ git commit -m "feat: 커스텀 타이머 설정값 localStorage 저장·검증"
 // 알람 비프음과 백그라운드 keepalive가 같은 컨텍스트를 쓴다.
 let ctx = null
 
+// 주의: 조회 함수가 아니라 "없으면 만든다"까지 하는 함수다.
+// "비프음을 낼 수 있나?"를 판단하려고 호출하면 판단 자체가 컨텍스트를 만든다.
+// 생성 실패는 캐시하지 않는다 — 일시적 실패였다면 다음 호출에서 회복되는 편이 낫다.
 export function getAudioContext() {
   if (ctx) return ctx
   const AudioCtx = window.AudioContext || window.webkitAudioContext
@@ -1036,8 +1259,10 @@ export function useAudioKeepalive(active) {
 
     const osc = ctx.createOscillator()
     const gain = ctx.createGain()
-    // 정확히 0이면 무음으로 판정돼 면제가 안 될 수 있다. 들리지 않는 수준의 최소값.
-    gain.gain.value = 0.0001
+    // 정확히 0이면 무음으로 판정돼 면제를 못 받는다. Chrome은 대략 -72dBFS 아래를
+    // 무음으로 보므로 -80dBFS(0.0001)는 위험하고, -60dBFS(0.001)면 안전하면서
+    // 여전히 사람 귀에는 들리지 않는다. 스피커 아이콘이 안 뜨면 이 값을 의심할 것.
+    gain.gain.value = 0.001
     osc.frequency.value = 440
     osc.connect(gain).connect(ctx.destination)
     osc.start()
@@ -1067,7 +1292,7 @@ git add src/hooks/useAudioKeepalive.js
 git commit -m "feat: 백그라운드 탭 스로틀링 면제용 오디오 keepalive 훅"
 ```
 
-**만약 수동 검증(Task 11의 6·7번)에서 스피커 아이콘이 뜨지 않거나 알람이 여전히 늦는다면:** oscillator 대신 근사 무음 오디오 파일을 `loop`로 재생하는 방식으로 교체한다. 이 경우 `public/`에 1초짜리 무음 mp3를 넣고 `new Audio(url)` + `loop = true` + `volume = 0.001`로 바꾼다. 판단은 실측 후에 한다.
+**만약 수동 검증(Task 11)에서 스피커 아이콘이 뜨지 않거나 알람이 여전히 늦는다면:** 먼저 `gain.gain.value`를 `0.01`까지 올려 본다(그래도 거의 안 들린다). 그래도 안 되면 oscillator 대신 근사 무음 오디오 파일을 `loop`로 재생하는 방식으로 교체한다. 이 경우 `public/`에 1초짜리 무음 mp3를 넣고 `new Audio(url)` + `loop = true` + `volume = 0.001`로 바꾼다. 판단은 실측 후에 한다.
 
 ---
 
@@ -1125,8 +1350,11 @@ export function useOsNotification() {
     try {
       const n = new Notification(title, {
         body: NOTIFICATION_BODY,
-        // 클릭할 때까지 알림 센터에 남긴다.
+        // 클릭할 때까지 남겨 달라는 '요청'이다. Firefox는 무시하고,
+        // Chrome은 macOS 알림 스타일 설정을 따른다. 보장이 아니다.
         requireInteraction: true,
+        // 타이머를 연달아 쓰면 안 지운 알림이 쌓인다. 같은 tag로 하나만 유지.
+        tag: 'custom-timer-done',
       })
       n.onclick = () => {
         window.focus()
@@ -1171,8 +1399,8 @@ git commit -m "feat: OS 알림 권한·발화 훅"
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { TICK_MS } from '../constants.js'
 import {
+  canStart,
   createInitialState,
-  draftToMs,
   timerReducer,
 } from '../lib/timerMachine.js'
 import {
@@ -1193,7 +1421,10 @@ export function useCustomTimer({ onFinish } = {}) {
   onFinishRef.current = onFinish
 
   const dispatch = useCallback((action) => {
-    setState((current) => timerReducer(current, action, Date.now()))
+    // 이벤트 시점의 시각을 고정해서 넘긴다 — updater 안에서 읽으면
+    // 리렌더 타이밍에 따라 값이 달라지고 updater가 순수하지 않게 된다.
+    const now = Date.now()
+    setState((current) => timerReducer(current, action, now))
   }, [])
 
   // running일 때만 틱을 돌린다.
@@ -1203,8 +1434,10 @@ export function useCustomTimer({ onFinish } = {}) {
     return () => clearInterval(id)
   }, [state.status, dispatch])
 
-  // 종료 신호 소비. StrictMode에서 이펙트가 두 번 실행돼도
-  // ref 가드 덕분에 콜백은 한 번만 불린다.
+  // 종료 신호 소비. justFinished가 true인 동안 message가 바뀌면
+  // (종료로 status가 idle이 되어 SET_MESSAGE가 다시 허용되므로,
+  // 큐에 쌓인 CONSUME_FINISH가 반영되기 전에 사용자가 문구를 바꿀 수 있다)
+  // 이 이펙트가 다시 실행된다. ref 가드가 없으면 그때 onFinish가 또 불린다.
   const finishHandled = useRef(false)
   useEffect(() => {
     if (!state.justFinished) {
@@ -1213,8 +1446,13 @@ export function useCustomTimer({ onFinish } = {}) {
     }
     if (finishHandled.current) return
     finishHandled.current = true
-    onFinishRef.current?.(state.message)
-    dispatch({ type: 'CONSUME_FINISH' })
+    try {
+      onFinishRef.current?.(state.message)
+    } finally {
+      // 콜백이 던져도 플래그는 반드시 내린다.
+      // 안 내리면 이후 모든 알람이 조용히 죽는다.
+      dispatch({ type: 'CONSUME_FINISH' })
+    }
   }, [state.justFinished, state.message, dispatch])
 
   // 설정값 저장. 마운트 직후 복원값을 그대로 다시 쓰지만 무해하다.
@@ -1231,8 +1469,7 @@ export function useCustomTimer({ onFinish } = {}) {
     draft: state.draft,
     remainingMs: state.remainingMs,
     message: state.message,
-    canStart: draftToMs(state.draft) > 0,
-    isActive: state.status === 'running' || state.status === 'paused',
+    canStart: canStart(state),
     setUnit: useCallback(
       (unit, value) => dispatch({ type: 'SET_UNIT', unit, value }),
       [dispatch],
@@ -1245,7 +1482,11 @@ export function useCustomTimer({ onFinish } = {}) {
       (value) => dispatch({ type: 'SET_MESSAGE', value }),
       [dispatch],
     ),
-    clearMessage: useCallback(() => dispatch({ type: 'CLEAR_MESSAGE' }), [dispatch]),
+    // CLEAR_MESSAGE 액션은 없다 — SET_MESSAGE와 완전히 중복이라 리듀서에서 제거했다.
+    clearMessage: useCallback(
+      () => dispatch({ type: 'SET_MESSAGE', value: '' }),
+      [dispatch],
+    ),
     start: useCallback(() => dispatch({ type: 'START' }), [dispatch]),
     pause: useCallback(() => dispatch({ type: 'PAUSE' }), [dispatch]),
     resume: useCallback(() => dispatch({ type: 'RESUME' }), [dispatch]),
@@ -1282,7 +1523,7 @@ git commit -m "feat: 커스텀 타이머 훅 (틱·저장·종료 콜백)"
 `src/components/TimeSpinner.jsx`를 새로 만든다.
 
 ```jsx
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { MAX_UNIT } from '../lib/timerMachine.js'
 
 const ARROW_CLASS =
@@ -1294,10 +1535,25 @@ const INPUT_CLASS =
 const UNIT_LABEL = { h: '시', m: '분', s: '초' }
 
 function UnitInput({ unit, value, onStep, onSet }) {
-  // 타이핑 중에는 버퍼를 보여준다. 포커스가 없으면 null이고 확정값을 보여준다.
+  // 타이핑 중 문자열을 그대로 보여주기 위한 버퍼. 값 자체는 즉시 반영한다 —
+  // blur까지 미루면 아직 반영 안 된 값 때문에 시작 버튼이 비활성인 채로 남는다.
   const [buffer, setBuffer] = useState(null)
+  // IME 조합 중에는 반영하지 않는다. 한글 입력 상태에서 조합 중간값이 숫자로 걸러지면
+  // 0이 들어가 버린다.
+  const composing = useRef(false)
   const shown = buffer ?? String(value).padStart(2, '0')
   const label = UNIT_LABEL[unit]
+
+  function commit(text) {
+    setBuffer(text)
+    if (!composing.current) onSet(unit, text === '' ? 0 : Number(text))
+  }
+
+  function step(delta) {
+    // 버퍼가 남아 있으면 ▲▼로 바뀐 값이 화면에 안 보인다. 버퍼를 비워 실제 값을 보여준다.
+    setBuffer(null)
+    onStep(unit, delta)
+  }
 
   return (
     <div className="flex flex-col items-center gap-2">
@@ -1305,7 +1561,7 @@ function UnitInput({ unit, value, onStep, onSet }) {
         type="button"
         className={ARROW_CLASS}
         aria-label={`${label} 증가`}
-        onClick={() => onStep(unit, 1)}
+        onClick={() => step(1)}
       >
         ▲
       </button>
@@ -1314,19 +1570,32 @@ function UnitInput({ unit, value, onStep, onSet }) {
         className={INPUT_CLASS}
         type="text"
         inputMode="numeric"
+        role="spinbutton"
         aria-label={label}
+        aria-valuenow={value}
+        aria-valuemin={0}
+        aria-valuemax={MAX_UNIT[unit]}
         value={shown}
-        onFocus={(e) => {
-          setBuffer(String(value))
-          e.target.select()
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => commit(e.target.value.replace(/\D/g, '').slice(0, 2))}
+        onCompositionStart={() => {
+          composing.current = true
         }}
-        onChange={(e) => setBuffer(e.target.value.replace(/\D/g, '').slice(0, 2))}
-        onBlur={() => {
-          onSet(unit, buffer === '' || buffer === null ? 0 : Number(buffer))
-          setBuffer(null)
+        onCompositionEnd={(e) => {
+          composing.current = false
+          commit(e.target.value.replace(/\D/g, '').slice(0, 2))
         }}
+        onBlur={() => setBuffer(null)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') e.currentTarget.blur()
+          if (e.key === 'ArrowUp') {
+            e.preventDefault()
+            step(1)
+          }
+          if (e.key === 'ArrowDown') {
+            e.preventDefault()
+            step(-1)
+          }
         }}
       />
 
@@ -1334,7 +1603,7 @@ function UnitInput({ unit, value, onStep, onSet }) {
         type="button"
         className={ARROW_CLASS}
         aria-label={`${label} 감소`}
-        onClick={() => onStep(unit, -1)}
+        onClick={() => step(-1)}
       >
         ▼
       </button>
@@ -1397,19 +1666,28 @@ const PRIMARY_BUTTON =
 const GHOST_BUTTON =
   'h-12 w-32 cursor-pointer rounded-full border border-[#2f343d] bg-transparent text-[1.05rem] text-[#9aa1ac] transition-colors hover:border-[#4a515c] hover:text-[#e8eaed]'
 
+const MESSAGE_INPUT =
+  'h-12 w-full rounded-xl border border-[#2f343d] bg-[#1e2127] pr-10 pl-4 text-[0.95rem] text-[#e8eaed] outline-none placeholder:text-[#7b828d] focus:border-[#4a515c]'
+
+const CLEAR_BUTTON =
+  'absolute top-1/2 right-3 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-[1.1rem] leading-none text-[#9aa1ac] hover:text-[#e8eaed]'
+
 export default function CustomTimerView({ timer, permission, onStart }) {
   const isIdle = timer.status === 'idle'
 
   return (
-    // 높이 고정: idle ↔ running 전환에서 숫자 위치가 움직이지 않게 한다.
-    <div className="flex h-[22rem] w-[22rem] flex-col items-center justify-center gap-6">
+    // 최소 높이만 고정: idle 콘텐츠(~308px)가 running/paused 콘텐츠(~136~183px)보다 커서
+    // justify-center로 인해 두 상태의 숫자 y좌표는 어차피 다르다. 이 min-h는 그 위치를
+    // 맞추는 게 아니라, 콘텐츠가 늘어나도 바깥 컨테이너 자체가 줄어들지 않게(찌그러지지
+    // 않게) 막는 용도다.
+    <div className="flex min-h-[22rem] w-[22rem] flex-col items-center justify-center gap-6">
       {isIdle ? (
         <>
           <TimeSpinner draft={timer.draft} onStep={timer.stepUnit} onSet={timer.setUnit} />
 
           <div className="relative w-full">
             <input
-              className="h-12 w-full rounded-xl border border-[#2f343d] bg-[#1e2127] pr-10 pl-4 text-[0.95rem] text-[#e8eaed] outline-none placeholder:text-[#6b727d] focus:border-[#4a515c]"
+              className={MESSAGE_INPUT}
               type="text"
               maxLength={MAX_MESSAGE_LENGTH}
               aria-label="알림 문구"
@@ -1420,7 +1698,7 @@ export default function CustomTimerView({ timer, permission, onStart }) {
             {timer.message !== '' && (
               <button
                 type="button"
-                className="absolute top-1/2 right-3 flex h-6 w-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent text-[1.1rem] leading-none text-[#9aa1ac] hover:text-[#e8eaed]"
+                className={CLEAR_BUTTON}
                 aria-label="알림 문구 지우기"
                 onClick={timer.clearMessage}
               >
@@ -1533,6 +1811,8 @@ const TABS = [
 
 // 밝은 배경(50-10)과 다크 배경(타이머) 양쪽에 놓이므로
 // 기존 ⚙ 버튼과 같은 반투명 흰색 판을 깔아 두 경우 모두 읽히게 한다.
+// 판이 배경과 합성되는 색이 배경마다 달라서, 글자·점 색은 다섯 배경
+// (밝은 회색·흰색·하늘색·오렌지·다크) 전부에서 대비 기준을 넘는 값으로 고른다.
 export default function TabBar({ tab, onChange, running }) {
   return (
     <div className="absolute top-[18px] left-[18px] flex gap-1 rounded-full bg-white/70 p-1 shadow-[0_2px_8px_rgba(0,0,0,0.15)]">
@@ -1540,17 +1820,22 @@ export default function TabBar({ tab, onChange, running }) {
         <button
           key={id}
           type="button"
+          // 활성 탭을 배경색으로만 알리면 스크린 리더는 어느 화면인지 알 수 없다.
+          aria-pressed={tab === id}
           className={`flex h-9 cursor-pointer items-center gap-1.5 rounded-full border-0 px-4 text-[0.9rem] transition-colors ${
             tab === id
               ? 'bg-[#2a2d34] font-semibold text-white'
-              : 'bg-transparent text-black/55 hover:text-black/80'
+              : 'bg-transparent text-black/65 hover:text-black/85'
           }`}
           onClick={() => onChange(id)}
         >
           {label}
           {running[id] && (
+            // 기본 <span>은 role=generic이라 aria-label이 무시될 수 있다.
+            // role="img"를 줘야 라벨이 확실히 읽힌다.
             <span
-              className="text-[0.6rem] text-[#ff8c2b]"
+              role="img"
+              className="text-[0.6rem] text-[#b35a00]"
               aria-label="실행 중"
               title="실행 중"
             >
@@ -1617,7 +1902,8 @@ const BG = {
   done: 'bg-[#ff8c2b]', // 오렌지 (휴식 종료 후, 버튼 누를 때까지 유지)
 }
 
-// 커스텀 타이머 탭은 사이클 색을 따르지 않고 고정 다크 배경을 쓴다.
+// 커스텀 타이머는 정시 :50 같은 벽시계 리듬과 무관하므로 사이클 색을 따르면
+// 관계없는 상태 변화가 화면에 나타난다. 탭이 열려 있는 동안은 고정 다크로 둔다.
 const DARK_BG = 'bg-[#14161a]'
 
 export default function App() {
@@ -1630,17 +1916,22 @@ export default function App() {
 
   // 커스텀 타이머 종료: OS 알림에 맡기고 앱은 소리를 내지 않는다.
   // 알림을 띄우지 못한 경우에만(권한 거부·미지원) 비프음으로 폴백한다.
+  // notification 객체는 렌더마다 새로 만들어지므로 의존성으로 쓰면 메모가 무의미하다.
+  // 훅 안에서 useCallback([])으로 고정된 notify만 의존한다.
+  const { notify } = notification
   const handleTimerFinish = useCallback(
     (message) => {
-      const shown = notification.notify(message || DEFAULT_NOTIFICATION_TITLE)
+      const shown = notify(message.trim() || DEFAULT_NOTIFICATION_TITLE)
       if (!shown) playBeep()
     },
-    [notification],
+    [notify],
   )
 
   const timer = useCustomTimer({ onFinish: handleTimerFinish })
 
-  // 타이머가 도는 동안만 백그라운드 스로틀링을 면제받는다.
+  // paused는 인터벌이 아예 없으므로 스로틀링을 면제받을 이유가 없다. running일 때만
+  // 켜 두면 탭 스피커 아이콘도 실제로 카운트가 도는 동안에만 뜨고,
+  // 부수적으로 AudioContext가 깨어 있어 폴백 비프음이 바로 나온다.
   useAudioKeepalive(timer.status === 'running')
 
   function handleCyclePress() {
@@ -1648,10 +1939,10 @@ export default function App() {
     cycle.press()
   }
 
-  async function handleTimerStart() {
+  function handleTimerStart() {
     alarm.unlock() // 폴백 비프음을 위해 오디오 컨텍스트를 깨워 둔다
-    await notification.request() // 사용자 제스처 안에서만 프롬프트가 뜬다
-    timer.start()
+    timer.start() // 권한 응답을 기다리지 않는다 — 클릭 즉시 카운트가 시작돼야 한다
+    notification.request() // 같은 제스처 안에서 동기 호출되므로 프롬프트는 정상적으로 뜬다
   }
 
   const background = tab === 'timer' ? DARK_BG : BG[cycle.background]
@@ -1663,7 +1954,12 @@ export default function App() {
       <TabBar
         tab={tab}
         onChange={setTab}
-        running={{ cycle: cycle.phase !== 'idle', timer: timer.isActive }}
+        running={{
+          // "실행 중" = 지금 실제로 카운트가 도는 상태만. done(휴식 끝 대기)이나
+          // paused까지 포함하면 라벨이 사실과 달라진다.
+          cycle: cycle.phase === 'armed' || cycle.phase === 'break',
+          timer: timer.status === 'running',
+        }}
       />
 
       <button

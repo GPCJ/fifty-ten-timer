@@ -1,4 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
+import { resumeAudioContext } from '../lib/audioContext.js'
+import { playBeep } from '../lib/beep.js'
 
 const KEY_DATA = 'timer.alarmSound.data'
 const KEY_NAME = 'timer.alarmSound.name'
@@ -12,41 +14,15 @@ function fileToDataUrl(file) {
   })
 }
 
-// 기본 알람: 사용자가 파일을 올리지 않았을 때 Web Audio로 비프음을 생성한다.
-function playBeep(ctx) {
-  const now = ctx.currentTime
-  // 세 번 짧게 "삑-삑-삑"
-  for (let i = 0; i < 3; i++) {
-    const osc = ctx.createOscillator()
-    const gain = ctx.createGain()
-    osc.type = 'sine'
-    osc.frequency.value = 880
-    const start = now + i * 0.4
-    gain.gain.setValueAtTime(0.0001, start)
-    gain.gain.exponentialRampToValueAtTime(0.4, start + 0.02)
-    gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.3)
-    osc.connect(gain).connect(ctx.destination)
-    osc.start(start)
-    osc.stop(start + 0.32)
-  }
-}
-
 export function useAlarmSound() {
   const [fileName, setFileName] = useState(() => localStorage.getItem(KEY_NAME) || null)
   const [error, setError] = useState(null)
   const dataUrlRef = useRef(localStorage.getItem(KEY_DATA) || null)
-  const ctxRef = useRef(null)
   const audioRef = useRef(null)
 
   // 브라우저 자동재생 정책: 사용자 제스처(버튼 클릭) 시점에 오디오를 "깨워" 둔다.
   const unlock = useCallback(() => {
-    if (!ctxRef.current) {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext
-      if (AudioCtx) ctxRef.current = new AudioCtx()
-    }
-    if (ctxRef.current && ctxRef.current.state === 'suspended') {
-      ctxRef.current.resume()
-    }
+    resumeAudioContext()
   }, [])
 
   const play = useCallback(() => {
@@ -60,10 +36,12 @@ export function useAlarmSound() {
       audioRef.current = audio
       audio.play().catch(() => {
         // 자동재생이 막히면 기본 비프음으로 대체
-        if (ctxRef.current) playBeep(ctxRef.current)
+        playBeep()
       })
-    } else if (ctxRef.current) {
-      playBeep(ctxRef.current)
+    } else {
+      // playBeep이 컨텍스트 없음을 스스로 처리한다.
+      // getAudioContext()로 미리 확인하면 확인 자체가 컨텍스트를 만든다.
+      playBeep()
     }
   }, [])
 
