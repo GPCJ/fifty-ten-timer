@@ -281,7 +281,6 @@ import {
   timerReducer,
   MAX_UNIT,
   canStart,
-  isActive,
 } from './timerMachine.js'
 
 const T0 = 1_700_000_000_000 // 임의의 고정 시각
@@ -621,23 +620,6 @@ describe('canStart', () => {
     expect(canStart(withDraft(0, 1, 0))).toBe(true)
   })
 })
-
-describe('isActive', () => {
-  it('running이면 true', () => {
-    const running = timerReducer(withDraft(0, 1, 0), { type: 'START' }, T0)
-    expect(isActive(running)).toBe(true)
-  })
-
-  it('paused면 true', () => {
-    const running = timerReducer(withDraft(0, 1, 0), { type: 'START' }, T0)
-    const paused = timerReducer(running, { type: 'PAUSE' }, T0 + 1000)
-    expect(isActive(paused)).toBe(true)
-  })
-
-  it('idle이면 false', () => {
-    expect(isActive(withDraft(0, 0, 0))).toBe(false)
-  })
-})
 ```
 
 - [ ] **Step 3: 테스트 실패 확인**
@@ -685,9 +667,6 @@ export function canStart(state) {
   return state.status === 'idle' && draftToMs(state.draft) > 0
 }
 
-export function isActive(state) {
-  return state.status === 'running' || state.status === 'paused'
-}
 
 // 순수 함수. 부작용 없음. 현재 시각은 반드시 인자로 받는다.
 // 변화가 없는 경우 같은 state 참조를 그대로 돌려줘서 불필요한 리렌더를 막는다.
@@ -1422,7 +1401,6 @@ import { TICK_MS } from '../constants.js'
 import {
   canStart,
   createInitialState,
-  isActive,
   timerReducer,
 } from '../lib/timerMachine.js'
 import {
@@ -1492,7 +1470,6 @@ export function useCustomTimer({ onFinish } = {}) {
     remainingMs: state.remainingMs,
     message: state.message,
     canStart: canStart(state),
-    isActive: isActive(state),
     setUnit: useCallback(
       (unit, value) => dispatch({ type: 'SET_UNIT', unit, value }),
       [dispatch],
@@ -1944,7 +1921,7 @@ export default function App() {
   const { notify } = notification
   const handleTimerFinish = useCallback(
     (message) => {
-      const shown = notify(message || DEFAULT_NOTIFICATION_TITLE)
+      const shown = notify(message.trim() || DEFAULT_NOTIFICATION_TITLE)
       if (!shown) playBeep()
     },
     [notify],

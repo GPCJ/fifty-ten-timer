@@ -3,7 +3,6 @@ import { TICK_MS } from '../constants.js'
 import {
   canStart,
   createInitialState,
-  isActive,
   timerReducer,
 } from '../lib/timerMachine.js'
 import {
@@ -73,7 +72,6 @@ export function useCustomTimer({ onFinish } = {}) {
     remainingMs: state.remainingMs,
     message: state.message,
     canStart: canStart(state),
-    isActive: isActive(state),
     setUnit: useCallback(
       (unit, value) => dispatch({ type: 'SET_UNIT', unit, value }),
       [dispatch],

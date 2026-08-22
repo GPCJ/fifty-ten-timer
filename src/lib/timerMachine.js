@@ -33,9 +33,6 @@ export function canStart(state) {
   return state.status === 'idle' && draftToMs(state.draft) > 0
 }
 
-export function isActive(state) {
-  return state.status === 'running' || state.status === 'paused'
-}
 
 // 순수 함수. 부작용 없음. 현재 시각은 반드시 인자로 받는다.
 // 변화가 없는 경우 같은 state 참조를 그대로 돌려줘서 불필요한 리렌더를 막는다.

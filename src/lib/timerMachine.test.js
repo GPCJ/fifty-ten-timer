@@ -5,7 +5,6 @@ import {
   timerReducer,
   MAX_UNIT,
   canStart,
-  isActive,
 } from './timerMachine.js'
 
 const T0 = 1_700_000_000_000 // 임의의 고정 시각
@@ -343,22 +342,5 @@ describe('canStart', () => {
 
   it('idle이고 draft 합계가 양수면 true', () => {
     expect(canStart(withDraft(0, 1, 0))).toBe(true)
-  })
-})
-
-describe('isActive', () => {
-  it('running이면 true', () => {
-    const running = timerReducer(withDraft(0, 1, 0), { type: 'START' }, T0)
-    expect(isActive(running)).toBe(true)
-  })
-
-  it('paused면 true', () => {
-    const running = timerReducer(withDraft(0, 1, 0), { type: 'START' }, T0)
-    const paused = timerReducer(running, { type: 'PAUSE' }, T0 + 1000)
-    expect(isActive(paused)).toBe(true)
-  })
-
-  it('idle이면 false', () => {
-    expect(isActive(withDraft(0, 0, 0))).toBe(false)
   })
 })

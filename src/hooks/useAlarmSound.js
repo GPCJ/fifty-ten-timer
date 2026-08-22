@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from 'react'
-import { resumeAudioContext, getAudioContext } from '../lib/audioContext.js'
+import { resumeAudioContext } from '../lib/audioContext.js'
 import { playBeep } from '../lib/beep.js'
 
 const KEY_DATA = 'timer.alarmSound.data'
@@ -38,7 +38,9 @@ export function useAlarmSound() {
         // 자동재생이 막히면 기본 비프음으로 대체
         playBeep()
       })
-    } else if (getAudioContext()) {
+    } else {
+      // playBeep이 컨텍스트 없음을 스스로 처리한다.
+      // getAudioContext()로 미리 확인하면 확인 자체가 컨텍스트를 만든다.
       playBeep()
     }
   }, [])

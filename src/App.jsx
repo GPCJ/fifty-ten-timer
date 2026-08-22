@@ -38,7 +38,7 @@ export default function App() {
   const { notify } = notification
   const handleTimerFinish = useCallback(
     (message) => {
-      const shown = notify(message || DEFAULT_NOTIFICATION_TITLE)
+      const shown = notify(message.trim() || DEFAULT_NOTIFICATION_TITLE)
       if (!shown) playBeep()
     },
     [notify],

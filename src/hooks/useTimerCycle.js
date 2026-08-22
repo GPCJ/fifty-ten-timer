@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ALARM_MINUTE } from '../constants.js'
+import { ALARM_MINUTE, TICK_MS } from '../constants.js'
 import { msUntilMinute, formatMMSS } from '../lib/time.js'
 
 // 50-10 사이클 상태 머신.
@@ -18,7 +18,7 @@ export function useTimerCycle({ onBreakEnter } = {}) {
 
   // 1초마다 현재 시각 갱신
   useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 250)
+    const id = setInterval(() => setNow(new Date()), TICK_MS)
     return () => clearInterval(id)
   }, [])
 

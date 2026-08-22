@@ -2,7 +2,7 @@
 // 휴식은 :50 → :00 (10분) 동안 진행된다.
 export const ALARM_MINUTE = 50
 
-// 커스텀 타이머 틱 주기 (ms). useTimerCycle과 동일하게 맞춘다.
+// 두 타이머의 공통 틱 주기 (ms). useTimerCycle과 useCustomTimer가 함께 쓴다.
 export const TICK_MS = 250
 
 // 알림 문구를 비워 두었을 때 쓰는 기본 제목과 본문.
