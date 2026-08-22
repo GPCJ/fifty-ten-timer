@@ -18,6 +18,16 @@ function defaultStore() {
   }
 }
 
+// 저장 실패는 한 번만 알린다. 훅이 값이 바뀔 때마다 쓰기 때문에
+// 용량이 차 있으면 경고가 끝없이 쌓인다.
+let warned = false
+
+function warnWriteFailure(e) {
+  if (warned) return
+  warned = true
+  console.warn('타이머 설정을 저장하지 못했습니다.', e)
+}
+
 function isValidUnit(value, max) {
   return Number.isInteger(value) && value >= 0 && value <= max
 }
@@ -48,15 +58,14 @@ export function readDraft(store = defaultStore()) {
 }
 
 export function writeDraft(draft, store = defaultStore()) {
-  if (!store) return
-  // 직렬화는 try 밖에서 — 여기서 터진다면 저장소 문제가 아니라 호출자 버그다.
+  // 직렬화는 try 밖·guard 위에서 — 여기서 터진다면 저장소 문제가 아니라
+  // 호출자 버그이고, 환경에 관계없이 항상 터져야 한다.
   const json = JSON.stringify({ h: draft.h, m: draft.m, s: draft.s })
+  if (!store) return
   try {
     store.setItem(KEY_DRAFT, json)
   } catch (e) {
-    // 용량 초과·차단. 저장은 포기하되 원인은 남긴다 —
-    // 알람 소리 파일이 같은 origin 용량을 함께 쓰기 때문에 충분히 발생한다.
-    console.warn('타이머 설정을 저장하지 못했습니다.', e)
+    warnWriteFailure(e)
   }
 }
 
@@ -78,8 +87,6 @@ export function writeMessage(message, store = defaultStore()) {
     if (!message) store.removeItem(KEY_MESSAGE)
     else store.setItem(KEY_MESSAGE, message)
   } catch (e) {
-    // 용량 초과·차단. 저장은 포기하되 원인은 남긴다 —
-    // 알람 소리 파일이 같은 origin 용량을 함께 쓰기 때문에 충분히 발생한다.
-    console.warn('타이머 설정을 저장하지 못했습니다.', e)
+    warnWriteFailure(e)
   }
 }

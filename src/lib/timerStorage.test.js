@@ -72,13 +72,24 @@ describe('readDraft', () => {
     expect(readDraft(fakeStore({ [KEY_DRAFT]: '42' }))).toEqual(DEFAULT_DRAFT)
   })
 
-  it('매번 새로운 객체를 돌려준다 - 반환값을 고쳐도 다음 읽기에 영향 없다', () => {
-    const store = fakeStore()
-    const first = readDraft(store)
-    const second = readDraft(store)
-    expect(first).not.toBe(second)
-    first.h = 99
-    expect(readDraft(store)).toEqual(DEFAULT_DRAFT)
+  describe('기본값 경로마다 매번 새로운 객체를 돌려준다', () => {
+    const cases = {
+      '저장소가 없음(null)': () => null,
+      '빈 저장소(키 없음)': () => fakeStore(),
+      '잘못된 draft가 저장됨': () => fakeStore({ [KEY_DRAFT]: '{"h":99,"m":0,"s":0}' }),
+      '저장소가 예외를 던짐': () => throwingStore,
+    }
+
+    for (const [name, makeStore] of Object.entries(cases)) {
+      it(`${name} - 반환값을 고쳐도 다음 읽기에 영향 없다`, () => {
+        const store = makeStore()
+        const first = readDraft(store)
+        const second = readDraft(store)
+        expect(first).not.toBe(second)
+        first.h = 99
+        expect(readDraft(store)).toEqual(DEFAULT_DRAFT)
+      })
+    }
   })
 })
 
@@ -128,8 +139,15 @@ describe('readMessage / writeMessage', () => {
     expect(() => writeMessage('x', throwingStore)).not.toThrow()
   })
 
-  it('저장된 값이 문자열이 아니면 빈 문자열', () => {
+  it('저장된 값이 문자열이 아니면 빈 문자열 (숫자 - catch로 걸러짐)', () => {
     const store = { getItem: () => 12345, setItem: () => {}, removeItem: () => {} }
+    expect(readMessage(store)).toBe('')
+  })
+
+  it('저장된 값이 이터러블 비문자열이면 빈 문자열 (배열 - typeof 가드로 걸러짐)', () => {
+    // 배열은 이터러블이라 [...raw]가 예외 없이 성공한다.
+    // typeof 가드가 없으면 catch를 거치지 않고 'xyz'가 그대로 반환된다.
+    const store = { getItem: () => ['x', 'y', 'z'], setItem: () => {}, removeItem: () => {} }
     expect(readMessage(store)).toBe('')
   })
 
