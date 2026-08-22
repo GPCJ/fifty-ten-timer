@@ -294,6 +294,10 @@ describe('draftToMs', () => {
     expect(draftToMs({ h: 0, m: 25, s: 0 })).toBe(25 * 60_000)
     expect(draftToMs({ h: 1, m: 2, s: 3 })).toBe(3_723_000)
   })
+
+  it('최대값 23:59:59는 86,399,000ms', () => {
+    expect(draftToMs({ h: 23, m: 59, s: 59 })).toBe(86_399_000)
+  })
 })
 
 describe('createInitialState', () => {
@@ -329,6 +333,11 @@ describe('START', () => {
   it('이미 running이면 무시한다', () => {
     const running = timerReducer(withDraft(0, 1, 0), { type: 'START' }, T0)
     expect(timerReducer(running, { type: 'START' }, T0 + 5)).toBe(running)
+  })
+
+  it('draft가 비유한값이면 무시한다 (같은 state 참조를 그대로 돌려준다)', () => {
+    const state = withDraft(NaN, 0, 0)
+    expect(timerReducer(state, { type: 'START' }, T0)).toBe(state)
   })
 })
 
@@ -366,6 +375,22 @@ describe('PAUSE / RESUME', () => {
     const idle = withDraft(0, 10, 0)
     expect(timerReducer(idle, { type: 'RESUME' }, T0)).toBe(idle)
   })
+
+  it('정확히 마감 시각에 PAUSE하면 idle + justFinished로 처리한다', () => {
+    const running = timerReducer(withDraft(0, 0, 5), { type: 'START' }, T0)
+    const paused = timerReducer(running, { type: 'PAUSE' }, T0 + 5000)
+    expect(paused.status).toBe('idle')
+    expect(paused.endAt).toBeNull()
+    expect(paused.remainingMs).toBe(0)
+    expect(paused.justFinished).toBe(true)
+  })
+
+  it('마감을 지난 뒤 PAUSE해도 idle + justFinished로 처리한다', () => {
+    const running = timerReducer(withDraft(0, 0, 5), { type: 'START' }, T0)
+    const paused = timerReducer(running, { type: 'PAUSE' }, T0 + 600_000)
+    expect(paused.status).toBe('idle')
+    expect(paused.justFinished).toBe(true)
+  })
 })
 
 describe('CANCEL', () => {
@@ -384,6 +409,16 @@ describe('CANCEL', () => {
   it('이미 idle이면 무시한다', () => {
     const idle = withDraft(0, 10, 0)
     expect(timerReducer(idle, { type: 'CANCEL' }, T0)).toBe(idle)
+  })
+
+  it('paused 상태에서도 idle로 돌아가며 draft와 문구를 보존한다', () => {
+    let s = createInitialState({ draft: { h: 0, m: 20, s: 0 }, message: '집중' })
+    s = timerReducer(s, { type: 'START' }, T0)
+    s = timerReducer(s, { type: 'PAUSE' }, T0 + 1000)
+    const cancelled = timerReducer(s, { type: 'CANCEL' }, T0 + 2000)
+    expect(cancelled.status).toBe('idle')
+    expect(cancelled.draft).toEqual({ h: 0, m: 20, s: 0 })
+    expect(cancelled.message).toBe('집중')
   })
 })
 
@@ -426,12 +461,29 @@ describe('TICK', () => {
   })
 })
 
+describe('시계가 뒤로 갈 때 (TICK)', () => {
+  it('마감 전에 시계가 뒤로 가면 남은 시간이 늘어난다 (드리프트 없음의 대가)', () => {
+    const running = timerReducer(withDraft(0, 10, 0), { type: 'START' }, T0)
+    const ticked = timerReducer(running, { type: 'TICK' }, T0 - 60_000)
+    expect(ticked.status).toBe('running')
+    expect(ticked.remainingMs).toBe(10 * 60_000 + 60_000)
+  })
+})
+
 describe('CONSUME_FINISH', () => {
   it('플래그를 내린다', () => {
     const running = timerReducer(withDraft(0, 0, 1), { type: 'START' }, T0)
     const done = timerReducer(running, { type: 'TICK' }, T0 + 1000)
     const consumed = timerReducer(done, { type: 'CONSUME_FINISH' }, T0 + 1000)
     expect(consumed.justFinished).toBe(false)
+  })
+
+  it('두 번째 호출은 같은 state 참조를 그대로 돌려준다', () => {
+    const running = timerReducer(withDraft(0, 0, 1), { type: 'START' }, T0)
+    const done = timerReducer(running, { type: 'TICK' }, T0 + 1000)
+    const consumed = timerReducer(done, { type: 'CONSUME_FINISH' }, T0 + 1000)
+    const consumedAgain = timerReducer(consumed, { type: 'CONSUME_FINISH' }, T0 + 1000)
+    expect(consumedAgain).toBe(consumed)
   })
 })
 
@@ -449,6 +501,11 @@ describe('SET_UNIT — 직접 입력', () => {
   it('running 중에는 무시한다', () => {
     const running = timerReducer(withDraft(0, 10, 0), { type: 'START' }, T0)
     expect(timerReducer(running, { type: 'SET_UNIT', unit: 'm', value: 5 }, T0)).toBe(running)
+  })
+
+  it('이미 같은 값이면 같은 state 참조를 그대로 돌려준다', () => {
+    const state = withDraft(0, 5, 0)
+    expect(timerReducer(state, { type: 'SET_UNIT', unit: 'm', value: 5 }, T0)).toBe(state)
   })
 })
 
@@ -472,9 +529,29 @@ describe('STEP_UNIT — ▲▼', () => {
     const s = timerReducer(withDraft(1, 30, 45), { type: 'STEP_UNIT', unit: 'm', delta: 1 }, T0)
     expect(s.draft).toEqual({ h: 1, m: 31, s: 45 })
   })
+
+  it('running 중에는 무시한다', () => {
+    const running = timerReducer(withDraft(0, 10, 0), { type: 'START' }, T0)
+    expect(timerReducer(running, { type: 'STEP_UNIT', unit: 'm', delta: 1 }, T0)).toBe(running)
+  })
+
+  it('delta가 ±1을 벗어나도 두 번 모듈로 연산으로 올바르게 순환한다', () => {
+    const s = timerReducer(withDraft(0, 0, 0), { type: 'STEP_UNIT', unit: 'm', delta: -70 }, T0)
+    expect(s.draft.m).toBe(50)
+  })
+
+  it('delta가 0이면 같은 state 참조를 그대로 돌려준다', () => {
+    const state = withDraft(0, 10, 0)
+    expect(timerReducer(state, { type: 'STEP_UNIT', unit: 'm', delta: 0 }, T0)).toBe(state)
+  })
+
+  it('한 바퀴를 꽉 채워 돌아오면 같은 state 참조를 그대로 돌려준다', () => {
+    const state = withDraft(0, 10, 0)
+    expect(timerReducer(state, { type: 'STEP_UNIT', unit: 'm', delta: 60 }, T0)).toBe(state)
+  })
 })
 
-describe('SET_MESSAGE / CLEAR_MESSAGE', () => {
+describe('SET_MESSAGE', () => {
   it('문구를 설정한다', () => {
     const s = timerReducer(createInitialState(), { type: 'SET_MESSAGE', value: '회의 시작' }, T0)
     expect(s.message).toBe('회의 시작')
@@ -486,10 +563,22 @@ describe('SET_MESSAGE / CLEAR_MESSAGE', () => {
     expect(s.message).toHaveLength(100)
   })
 
-  it('CLEAR_MESSAGE는 빈 문자열로 만든다', () => {
-    let s = timerReducer(createInitialState(), { type: 'SET_MESSAGE', value: '회의' }, T0)
-    s = timerReducer(s, { type: 'CLEAR_MESSAGE' }, T0)
+  it('running 중에는 무시한다', () => {
+    const running = timerReducer(withDraft(0, 10, 0), { type: 'START' }, T0)
+    expect(timerReducer(running, { type: 'SET_MESSAGE', value: '변경' }, T0)).toBe(running)
+  })
+
+  it('문자열이 아니면 빈 문자열로 저장한다', () => {
+    const s = timerReducer(createInitialState(), { type: 'SET_MESSAGE', value: undefined }, T0)
     expect(s.message).toBe('')
+  })
+
+  it('코드 포인트 경계에서 자른다 (이모지가 반쪽으로 남지 않는다)', () => {
+    const raw = 'ㄱ'.repeat(99) + '🎉'
+    const s = timerReducer(createInitialState(), { type: 'SET_MESSAGE', value: raw }, T0)
+    const chars = [...s.message]
+    expect(chars).toHaveLength(100)
+    expect(chars[99]).toBe('🎉')
   })
 })
 
@@ -521,6 +610,7 @@ import { clampUnit, wrapUnit } from './time.js'
 import { MAX_MESSAGE_LENGTH } from '../constants.js'
 
 // 각 단위의 최대값. 시는 하루를 넘기지 않는다.
+// 키 순서(h, m, s)가 곧 표시 순서다 — TimeSpinner가 Object.keys(MAX_UNIT)로 컬럼을 그린다.
 export const MAX_UNIT = { h: 23, m: 59, s: 59 }
 
 // 상태 모양
@@ -530,15 +620,14 @@ export const MAX_UNIT = { h: 23, m: 59, s: 59 }
 //   remainingMs 표시용 남은 시간. running이면 틱마다 갱신, paused면 고정.
 //   message     알림에 띄울 문구
 //   justFinished 방금 종료됐다는 1회성 신호. 훅이 소비한다.
-export function createInitialState(overrides = {}) {
+export function createInitialState({ draft, message } = {}) {
   return {
     status: 'idle',
-    draft: { h: 0, m: 0, s: 0 },
+    draft: draft ?? { h: 0, m: 0, s: 0 },
     endAt: null,
     remainingMs: 0,
-    message: '',
+    message: message ?? '',
     justFinished: false,
-    ...overrides,
   }
 }
 
@@ -553,18 +642,20 @@ export function timerReducer(state, action, now) {
     case 'START': {
       if (state.status !== 'idle') return state
       const totalMs = draftToMs(state.draft)
-      if (totalMs <= 0) return state
+      // NaN도 걸러야 한다 — (totalMs <= 0)은 NaN에 false를 주지만 !(totalMs > 0)은 true다.
+      if (!(totalMs > 0)) return state
       return { ...state, status: 'running', endAt: now + totalMs, remainingMs: totalMs }
     }
 
     case 'PAUSE': {
       if (state.status !== 'running') return state
-      return {
-        ...state,
-        status: 'paused',
-        endAt: null,
-        remainingMs: Math.max(0, state.endAt - now),
+      const remaining = state.endAt - now
+      // 마지막 틱 직전에 일시정지가 들어오면 이미 종료 시각을 넘긴 상태다.
+      // 여기서 종료로 처리하지 않으면 알람이 통째로 사라진다.
+      if (remaining <= 0) {
+        return { ...state, status: 'idle', endAt: null, remainingMs: 0, justFinished: true }
       }
+      return { ...state, status: 'paused', endAt: null, remainingMs: remaining }
     }
 
     case 'RESUME': {
@@ -579,6 +670,8 @@ export function timerReducer(state, action, now) {
 
     case 'TICK': {
       if (state.status !== 'running') return state
+      // 벽시계 기준 계산이다: 시스템 시계가 뒤로 가면 남은 시간이 늘어난다.
+      // 절전·최대절전 후 재개 시 정확히 맞아떨어지게 하려고 받아들이는 대가다.
       const remaining = state.endAt - now
       if (remaining > 0) return { ...state, remainingMs: remaining }
       // 틱이 늦게 도착해 한참 지났더라도 여기서 한 번만 종료 처리된다.
@@ -602,19 +695,18 @@ export function timerReducer(state, action, now) {
       if (state.status !== 'idle') return state
       const current = state.draft[action.unit]
       const next = wrapUnit(current + action.delta, MAX_UNIT[action.unit])
+      if (next === current) return state
       return { ...state, draft: { ...state.draft, [action.unit]: next } }
     }
 
     case 'SET_MESSAGE': {
       if (state.status !== 'idle') return state
-      const next = String(action.value).slice(0, MAX_MESSAGE_LENGTH)
+      // 문자열이 아니면 빈 값으로. 자를 때는 코드 포인트 단위로 잘라
+      // 이모지가 반쪽만 남지 않게 한다.
+      const raw = typeof action.value === 'string' ? action.value : ''
+      const next = [...raw].slice(0, MAX_MESSAGE_LENGTH).join('')
       if (next === state.message) return state
       return { ...state, message: next }
-    }
-
-    case 'CLEAR_MESSAGE': {
-      if (state.message === '') return state
-      return { ...state, message: '' }
     }
 
     default:
@@ -1254,7 +1346,11 @@ export function useCustomTimer({ onFinish } = {}) {
       (value) => dispatch({ type: 'SET_MESSAGE', value }),
       [dispatch],
     ),
-    clearMessage: useCallback(() => dispatch({ type: 'CLEAR_MESSAGE' }), [dispatch]),
+    // CLEAR_MESSAGE 액션은 없다 — SET_MESSAGE와 완전히 중복이라 리듀서에서 제거했다.
+    clearMessage: useCallback(
+      () => dispatch({ type: 'SET_MESSAGE', value: '' }),
+      [dispatch],
+    ),
     start: useCallback(() => dispatch({ type: 'START' }), [dispatch]),
     pause: useCallback(() => dispatch({ type: 'PAUSE' }), [dispatch]),
     resume: useCallback(() => dispatch({ type: 'RESUME' }), [dispatch]),
