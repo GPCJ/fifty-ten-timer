@@ -280,6 +280,8 @@ import {
   draftToMs,
   timerReducer,
   MAX_UNIT,
+  canStart,
+  isActive,
 } from './timerMachine.js'
 
 const T0 = 1_700_000_000_000 // 임의의 고정 시각
@@ -594,6 +596,48 @@ describe('알 수 없는 액션', () => {
     expect(timerReducer(state, { type: 'NOPE' }, T0)).toBe(state)
   })
 })
+
+describe('canStart', () => {
+  it('draft 합계가 0이면 false', () => {
+    expect(canStart(withDraft(0, 0, 0))).toBe(false)
+  })
+
+  it('draft가 비유한값이면 false', () => {
+    expect(canStart(withDraft(NaN, 0, 0))).toBe(false)
+  })
+
+  it('running이면 false', () => {
+    const running = timerReducer(withDraft(0, 1, 0), { type: 'START' }, T0)
+    expect(canStart(running)).toBe(false)
+  })
+
+  it('paused면 false', () => {
+    const running = timerReducer(withDraft(0, 1, 0), { type: 'START' }, T0)
+    const paused = timerReducer(running, { type: 'PAUSE' }, T0 + 1000)
+    expect(canStart(paused)).toBe(false)
+  })
+
+  it('idle이고 draft 합계가 양수면 true', () => {
+    expect(canStart(withDraft(0, 1, 0))).toBe(true)
+  })
+})
+
+describe('isActive', () => {
+  it('running이면 true', () => {
+    const running = timerReducer(withDraft(0, 1, 0), { type: 'START' }, T0)
+    expect(isActive(running)).toBe(true)
+  })
+
+  it('paused면 true', () => {
+    const running = timerReducer(withDraft(0, 1, 0), { type: 'START' }, T0)
+    const paused = timerReducer(running, { type: 'PAUSE' }, T0 + 1000)
+    expect(isActive(paused)).toBe(true)
+  })
+
+  it('idle이면 false', () => {
+    expect(isActive(withDraft(0, 0, 0))).toBe(false)
+  })
+})
 ```
 
 - [ ] **Step 3: 테스트 실패 확인**
@@ -635,16 +679,28 @@ export function draftToMs(draft) {
   return ((draft.h * 60 + draft.m) * 60 + draft.s) * 1000
 }
 
+// 파생 상태. 리듀서와 같은 판단 기준을 쓰도록 여기 둔다 —
+// 뷰가 따로 계산하면 START 가드와 어긋날 수 있다.
+export function canStart(state) {
+  return state.status === 'idle' && draftToMs(state.draft) > 0
+}
+
+export function isActive(state) {
+  return state.status === 'running' || state.status === 'paused'
+}
+
 // 순수 함수. 부작용 없음. 현재 시각은 반드시 인자로 받는다.
 // 변화가 없는 경우 같은 state 참조를 그대로 돌려줘서 불필요한 리렌더를 막는다.
 export function timerReducer(state, action, now) {
   switch (action.type) {
     case 'START': {
-      if (state.status !== 'idle') return state
-      const totalMs = draftToMs(state.draft)
-      // NaN도 걸러야 한다 — (totalMs <= 0)은 NaN에 false를 주지만 !(totalMs > 0)은 true다.
-      if (!(totalMs > 0)) return state
-      return { ...state, status: 'running', endAt: now + totalMs, remainingMs: totalMs }
+      if (!canStart(state)) return state
+      return {
+        ...state,
+        status: 'running',
+        endAt: now + draftToMs(state.draft),
+        remainingMs: draftToMs(state.draft),
+      }
     }
 
     case 'PAUSE': {
@@ -1364,8 +1420,9 @@ git commit -m "feat: OS 알림 권한·발화 훅"
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { TICK_MS } from '../constants.js'
 import {
+  canStart,
   createInitialState,
-  draftToMs,
+  isActive,
   timerReducer,
 } from '../lib/timerMachine.js'
 import {
@@ -1386,7 +1443,10 @@ export function useCustomTimer({ onFinish } = {}) {
   onFinishRef.current = onFinish
 
   const dispatch = useCallback((action) => {
-    setState((current) => timerReducer(current, action, Date.now()))
+    // 이벤트 시점의 시각을 고정해서 넘긴다 — updater 안에서 읽으면
+    // 리렌더 타이밍에 따라 값이 달라지고 updater가 순수하지 않게 된다.
+    const now = Date.now()
+    setState((current) => timerReducer(current, action, now))
   }, [])
 
   // running일 때만 틱을 돌린다.
@@ -1396,8 +1456,10 @@ export function useCustomTimer({ onFinish } = {}) {
     return () => clearInterval(id)
   }, [state.status, dispatch])
 
-  // 종료 신호 소비. StrictMode에서 이펙트가 두 번 실행돼도
-  // ref 가드 덕분에 콜백은 한 번만 불린다.
+  // 종료 신호 소비. justFinished가 true인 동안 message가 바뀌면
+  // (종료로 status가 idle이 되어 SET_MESSAGE가 다시 허용되므로,
+  // 큐에 쌓인 CONSUME_FINISH가 반영되기 전에 사용자가 문구를 바꿀 수 있다)
+  // 이 이펙트가 다시 실행된다. ref 가드가 없으면 그때 onFinish가 또 불린다.
   const finishHandled = useRef(false)
   useEffect(() => {
     if (!state.justFinished) {
@@ -1406,8 +1468,13 @@ export function useCustomTimer({ onFinish } = {}) {
     }
     if (finishHandled.current) return
     finishHandled.current = true
-    onFinishRef.current?.(state.message)
-    dispatch({ type: 'CONSUME_FINISH' })
+    try {
+      onFinishRef.current?.(state.message)
+    } finally {
+      // 콜백이 던져도 플래그는 반드시 내린다.
+      // 안 내리면 이후 모든 알람이 조용히 죽는다.
+      dispatch({ type: 'CONSUME_FINISH' })
+    }
   }, [state.justFinished, state.message, dispatch])
 
   // 설정값 저장. 마운트 직후 복원값을 그대로 다시 쓰지만 무해하다.
@@ -1424,8 +1491,8 @@ export function useCustomTimer({ onFinish } = {}) {
     draft: state.draft,
     remainingMs: state.remainingMs,
     message: state.message,
-    canStart: draftToMs(state.draft) > 0,
-    isActive: state.status === 'running' || state.status === 'paused',
+    canStart: canStart(state),
+    isActive: isActive(state),
     setUnit: useCallback(
       (unit, value) => dispatch({ type: 'SET_UNIT', unit, value }),
       [dispatch],
