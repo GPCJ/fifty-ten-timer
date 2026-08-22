@@ -7,6 +7,7 @@ import {
   readMessage,
   writeMessage,
 } from './timerStorage.js'
+import { MAX_MESSAGE_LENGTH } from '../constants.js'
 
 // localStorage와 같은 모양의 가짜 저장소
 function fakeStore(initial = {}) {
@@ -64,6 +65,21 @@ describe('readDraft', () => {
   it('저장소가 없으면 기본값', () => {
     expect(readDraft(null)).toEqual(DEFAULT_DRAFT)
   })
+
+  it('JSON이 null/배열/숫자로 파싱되면 기본값', () => {
+    expect(readDraft(fakeStore({ [KEY_DRAFT]: 'null' }))).toEqual(DEFAULT_DRAFT)
+    expect(readDraft(fakeStore({ [KEY_DRAFT]: '[1,2,3]' }))).toEqual(DEFAULT_DRAFT)
+    expect(readDraft(fakeStore({ [KEY_DRAFT]: '42' }))).toEqual(DEFAULT_DRAFT)
+  })
+
+  it('매번 새로운 객체를 돌려준다 - 반환값을 고쳐도 다음 읽기에 영향 없다', () => {
+    const store = fakeStore()
+    const first = readDraft(store)
+    const second = readDraft(store)
+    expect(first).not.toBe(second)
+    first.h = 99
+    expect(readDraft(store)).toEqual(DEFAULT_DRAFT)
+  })
 })
 
 describe('writeDraft', () => {
@@ -75,6 +91,17 @@ describe('writeDraft', () => {
 
   it('저장소가 예외를 던져도 터지지 않는다', () => {
     expect(() => writeDraft({ h: 0, m: 1, s: 0 }, throwingStore)).not.toThrow()
+  })
+
+  it('여분의 키는 저장하지 않는다', () => {
+    const store = fakeStore()
+    writeDraft({ h: 1, m: 2, s: 3, evil: 'x' }, store)
+    expect(store._map.get(KEY_DRAFT)).toBe('{"h":1,"m":2,"s":3}')
+  })
+
+  it('draft가 undefined면 호출자 버그로 보고 예외를 던진다', () => {
+    const store = fakeStore()
+    expect(() => writeDraft(undefined, store)).toThrow()
   })
 })
 
@@ -99,5 +126,28 @@ describe('readMessage / writeMessage', () => {
   it('저장소가 예외를 던져도 터지지 않는다', () => {
     expect(readMessage(throwingStore)).toBe('')
     expect(() => writeMessage('x', throwingStore)).not.toThrow()
+  })
+
+  it('저장된 값이 문자열이 아니면 빈 문자열', () => {
+    const store = { getItem: () => 12345, setItem: () => {}, removeItem: () => {} }
+    expect(readMessage(store)).toBe('')
+  })
+
+  it('빈 문자열이 저장돼 있으면 그대로 빈 문자열을 돌려준다', () => {
+    const store = fakeStore({ [KEY_MESSAGE]: '' })
+    expect(readMessage(store)).toBe('')
+  })
+
+  it('길이 제한을 넘는 값은 코드포인트 기준으로 자르고 서로게이트 쌍을 반으로 자르지 않는다', () => {
+    const longMessage = 'a'.repeat(MAX_MESSAGE_LENGTH - 1) + '😀' + 'z'.repeat(20)
+    const store = fakeStore({ [KEY_MESSAGE]: longMessage })
+    expect(readMessage(store)).toBe('a'.repeat(MAX_MESSAGE_LENGTH - 1) + '😀')
+  })
+
+  it('null을 저장하면 문자열 "null" 대신 키를 지운다', () => {
+    const store = fakeStore({ [KEY_MESSAGE]: '이전 값' })
+    writeMessage(null, store)
+    expect(store._map.has(KEY_MESSAGE)).toBe(false)
+    expect(readMessage(store)).toBe('')
   })
 })

@@ -1,4 +1,5 @@
 import { MAX_UNIT } from './timerMachine.js'
+import { MAX_MESSAGE_LENGTH } from '../constants.js'
 
 // 기존 알람 소리 설정(timer.alarmSound.*)과 같은 접두어 규칙을 따른다.
 export const KEY_DRAFT = 'timer.custom.draft'
@@ -38,7 +39,6 @@ export function readDraft(store = defaultStore()) {
     if (!raw) return { ...DEFAULT_DRAFT }
     const parsed = JSON.parse(raw)
     if (!isValidDraft(parsed)) {
-      store.removeItem(KEY_DRAFT)
       return { ...DEFAULT_DRAFT }
     }
     return { h: parsed.h, m: parsed.m, s: parsed.s }
@@ -49,17 +49,24 @@ export function readDraft(store = defaultStore()) {
 
 export function writeDraft(draft, store = defaultStore()) {
   if (!store) return
+  // 직렬화는 try 밖에서 — 여기서 터진다면 저장소 문제가 아니라 호출자 버그다.
+  const json = JSON.stringify({ h: draft.h, m: draft.m, s: draft.s })
   try {
-    store.setItem(KEY_DRAFT, JSON.stringify({ h: draft.h, m: draft.m, s: draft.s }))
-  } catch {
-    // 용량 초과·차단. 저장을 포기한다.
+    store.setItem(KEY_DRAFT, json)
+  } catch (e) {
+    // 용량 초과·차단. 저장은 포기하되 원인은 남긴다 —
+    // 알람 소리 파일이 같은 origin 용량을 함께 쓰기 때문에 충분히 발생한다.
+    console.warn('타이머 설정을 저장하지 못했습니다.', e)
   }
 }
 
 export function readMessage(store = defaultStore()) {
   if (!store) return ''
   try {
-    return store.getItem(KEY_MESSAGE) ?? ''
+    const raw = store.getItem(KEY_MESSAGE)
+    // 저장값은 손댈 수 있는 입력이다. 리듀서와 같은 한도로 잘라서 돌려준다.
+    if (typeof raw !== 'string') return ''
+    return [...raw].slice(0, MAX_MESSAGE_LENGTH).join('')
   } catch {
     return ''
   }
@@ -68,9 +75,11 @@ export function readMessage(store = defaultStore()) {
 export function writeMessage(message, store = defaultStore()) {
   if (!store) return
   try {
-    if (message === '') store.removeItem(KEY_MESSAGE)
+    if (!message) store.removeItem(KEY_MESSAGE)
     else store.setItem(KEY_MESSAGE, message)
-  } catch {
-    // 저장 실패는 무시한다.
+  } catch (e) {
+    // 용량 초과·차단. 저장은 포기하되 원인은 남긴다 —
+    // 알람 소리 파일이 같은 origin 용량을 함께 쓰기 때문에 충분히 발생한다.
+    console.warn('타이머 설정을 저장하지 못했습니다.', e)
   }
 }
